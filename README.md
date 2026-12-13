@@ -2,24 +2,40 @@
 
 Windows-hosted launcher for a dedicated Debian WSL2 Firefox session displayed through Xvfb and TigerVNC.
 
-## Current scope
+## Single entrypoint
 
-This initial version automates environment setup and startup:
+Run **`VMGPTChatInjector.cmd`** from the root of a Git clone. It opens one menu for all operations:
 
-- Starts an Xvfb display at `:99` (1366x768x24).
-- Starts `x11vnc` on localhost port `5900`.
-- Uses VNC password authentication and **view-only mode by default**.
-- Launches Firefox ESR with the persistent profile at `~/.local/share/chatgpt-firefox`.
-- Opens TigerVNC Viewer on Windows at `127.0.0.1:5900`.
+| Menu option | Action |
+|---|---|
+| Pull latest main | Fast-forward local `main` from `origin/main` |
+| Setup / Repair environment | Install/check Debian packages and create the VNC password if missing |
+| Start (View Only) | Start Xvfb, authenticated localhost-only read-only VNC, Firefox, and TigerVNC Viewer |
+| Start (Interactive) | Same startup, but allow mouse/keyboard input inside the guest display |
+| Status | Show guest process and display status |
+| Stop | Stop this tool's Firefox, VNC, and Xvfb processes |
+| Exit | Close the menu |
 
-It does not inspect the ChatGPT page, DOM, accessibility tree, browser traffic, or response text. It does not OCR the screen or automatically submit prompts.
+The previous individual Setup/Start/Status/Stop CMD files have been consolidated into this single entrypoint.
 
-Prompt-file transport and paste automation are intentionally not included in this bootstrap commit. They should be added after the isolated browser session has been verified.
+## Pull safety
+
+The Pull option:
+
+- Requires Git for Windows and a Git clone of this repository.
+- Requires the current local branch to be `main`.
+- Verifies that `origin` points to `angus945/Tool.VMGPTChatInjector`.
+- Refuses to pull when tracked changes or untracked files are present.
+- Runs `git pull --ff-only origin main`; it never creates a merge commit or force-overwrites local work.
+- Reloads the menu from the updated files after a successful pull.
+
+If Pull is blocked, inspect and commit or safely move local changes before retrying. Do not use a force pull to bypass the check.
 
 ## Requirements
 
 - Windows 11 with WSL2.
 - A WSL distribution registered as `Debian`.
+- Git for Windows (for Pull).
 - TigerVNC Viewer installed on Windows.
 - A Debian user account with `sudo` access.
 
@@ -31,13 +47,17 @@ wsl --install --web-download -d Debian
 
 ## First-time setup
 
-Run:
+1. Clone the repository:
 
-```text
-Setup-VMGPTChatInjector.cmd
-```
+   ```powershell
+   git clone https://github.com/angus945/Tool.VMGPTChatInjector.git
+   cd Tool.VMGPTChatInjector
+   ```
 
-The setup command installs the required Debian packages:
+2. Run `VMGPTChatInjector.cmd`.
+3. Choose **Setup / Repair environment**.
+
+Setup installs:
 
 - `firefox-esr`
 - `xvfb`
@@ -48,46 +68,21 @@ The setup command installs the required Debian packages:
 
 If no VNC password file exists, setup prompts once to create `~/.vnc/passwd`. The password remains inside the Debian home directory and is not stored in this repository.
 
-## Start with one click
+## Starting the environment
 
-Run:
-
-```text
-Start-VMGPTChatInjector.cmd
-```
+Choose **Start (View Only)** in the menu.
 
 The launcher:
 
 1. Starts or reuses the Debian WSL distribution.
-2. Starts Xvfb if it is not already running.
-3. Ensures x11vnc is running in view-only mode.
+2. Starts Xvfb at `:99` with a 1366x768x24 display if it is not already running.
+3. Ensures x11vnc is bound to localhost port `5900`, authenticated, and view-only.
 4. Starts Firefox ESR with the persistent profile if it is not already running.
-5. Waits for localhost port 5900.
-6. Opens TigerVNC Viewer and connects to `127.0.0.1:5900`.
+5. Opens TigerVNC Viewer at `127.0.0.1:5900`.
 
 TigerVNC Viewer prompts for the VNC password when it connects. The Firefox profile preserves the ChatGPT login between restarts.
 
-### Interactive VNC mode
-
-The default VNC session is view-only. To temporarily allow mouse and keyboard input inside the guest display (for login recovery or manual browser interaction), run:
-
-```powershell
-Start-VMGPTChatInjector.cmd -Interactive
-```
-
-This only enables interaction with the guest X display through TigerVNC. It does not control other Windows applications.
-
-## Other commands
-
-| Command | Purpose |
-|---|---|
-| `Setup-VMGPTChatInjector.cmd` | Install/check Debian dependencies and create the VNC password if missing |
-| `Start-VMGPTChatInjector.cmd` | Start the guest display and browser, then open TigerVNC |
-| `Start-VMGPTChatInjector.cmd -Interactive` | Start with interactive VNC control |
-| `Status-VMGPTChatInjector.cmd` | Show guest process and display status |
-| `Stop-VMGPTChatInjector.cmd` | Stop this tool's Firefox, VNC, and Xvfb processes |
-
-Stopping this tool does not run `wsl --shutdown` and does not stop other WSL distributions.
+Choose **Start (Interactive)** only when manual mouse/keyboard input inside the guest is required, such as initial login or account recovery. It does not control other Windows applications.
 
 ## Runtime locations in Debian
 
@@ -117,13 +112,7 @@ This is operational isolation, not a security boundary against a compromised WSL
 
 ### Viewer cannot connect
 
-Run:
-
-```powershell
-Status-VMGPTChatInjector.cmd
-```
-
-Confirm that Xvfb is running and x11vnc is listening on localhost port 5900.
+Choose **Status** in `VMGPTChatInjector.cmd`. Confirm that Xvfb is running and x11vnc is listening on localhost port 5900.
 
 ### x11vnc exits with a Wayland detection message
 
@@ -131,7 +120,7 @@ The launcher starts x11vnc with `WAYLAND_DISPLAY` removed from that process envi
 
 ### Chinese text appears as boxes or mojibake
 
-Run setup again, then in Debian:
+Choose **Setup / Repair environment**, then in Debian run:
 
 ```bash
 fc-cache -f

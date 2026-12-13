@@ -29,13 +29,13 @@ done
 
 for command_name in Xvfb xdotool x11vnc firefox-esr xclip pgrep ss; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
-    echo "[ERROR] Missing command '$command_name'. Run Setup-VMGPTChatInjector.cmd first." >&2
+    echo "[ERROR] Missing command '$command_name'. Run VMGPTChatInjector.cmd and choose Setup." >&2
     exit 2
   fi
 done
 
 if [[ ! -s "$VNC_PASSWORD" ]]; then
-  echo "[ERROR] VNC password is missing. Run Setup-VMGPTChatInjector.cmd first." >&2
+  echo "[ERROR] VNC password is missing. Run VMGPTChatInjector.cmd and choose Setup." >&2
   exit 2
 fi
 

@@ -145,7 +145,7 @@ try {
         }
 
         if (-not $connected) {
-            throw "x11vnc did not become reachable at 127.0.0.1:5900. Run Status-VMGPTChatInjector.cmd for diagnostics."
+            throw "x11vnc did not become reachable at 127.0.0.1:5900. Run VMGPTChatInjector.cmd and choose Status for diagnostics."
         }
 
         $viewer = Find-TigerVncViewer
