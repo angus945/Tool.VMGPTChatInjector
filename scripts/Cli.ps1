@@ -102,6 +102,19 @@ function Start-LocalServer {
 
 function Stop-LocalServer {
     if (-not (Test-ServerPort)) {
+        $stalePidPath = Join-Path $LocalRoot "server.pid"
+        if (Test-Path -LiteralPath $stalePidPath -PathType Leaf) {
+            $stalePid = 0
+            [void][int]::TryParse([System.IO.File]::ReadAllText($stalePidPath, $Utf8).Trim(), [ref]$stalePid)
+            $staleProcess = $null
+            if ($stalePid -gt 0) {
+                $staleProcess = Get-Process -Id $stalePid -ErrorAction SilentlyContinue
+            }
+            if ($null -eq $staleProcess) {
+                Remove-Item -LiteralPath $stalePidPath -Force
+            }
+        }
+
         Write-JsonLine ([ordered]@{ ok = $true; server = "stopped"; status = "already_stopped" })
         return
     }
@@ -109,11 +122,15 @@ function Stop-LocalServer {
     $response = Invoke-ServerRequest -Request ([ordered]@{ command = "shutdown" })
     Write-JsonLine $response
 
+    $pidPath = Join-Path $LocalRoot "server.pid"
     for ($attempt = 0; $attempt -lt 40; $attempt++) {
         Start-Sleep -Milliseconds 250
-        if (-not (Test-ServerPort)) { return }
+        if (-not (Test-Path -LiteralPath $pidPath -PathType Leaf)) {
+            return
+        }
     }
-    throw "Shutdown was requested, but the local server is still listening."
+
+    throw "Shutdown was requested, but the server process did not remove its PID file."
 }
 
 function Read-StandardInputText {
