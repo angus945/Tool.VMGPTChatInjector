@@ -12,17 +12,11 @@ Run **VMGPTChatInjector.cmd** from the root of a Git clone. The menu is keyboard
 
 | Menu option | Action |
 |---|---|
-| Pull latest main | Fast-forward local main from origin/main |
-| Setup / Repair environment | Install/check Debian packages and create the VNC password if missing |
-| Start (View Only) | Start Xvfb, authenticated localhost-only read-only VNC, Firefox, and TigerVNC Viewer |
-| Start (Interactive) | Same startup, but allow mouse/keyboard input inside the guest display |
-| Status | Show guest process and display status |
-| Diagnostics | Show host/WSL details, guest OS, packages, processes, display geometry, VNC listener, font match, and recent logs |
-| Stop Guest | Stop this tool's Firefox, VNC, and Xvfb processes |
-| Configure Prompt Target | Calibrate the Guest ChatGPT composer coordinate |
-| Start Local Injector Server | Start the Windows loopback server in the background |
-| Stop Local Injector Server | Gracefully stop the local server |
-| Local Injector Status | Query local server and target configuration status |
+| Start | Start the Guest in View Only mode, then start the Local Injector Server |
+| Stop | Stop the Local Injector Server, Firefox, VNC, and Xvfb |
+| Configure | First-time setup / repair and composer calibration, or recalibrate only |
+| Diagnostics | Show Guest diagnostics and Local Injector Server status |
+| Update | Fast-forward local main from origin/main |
 | Exit | Close the menu |
 
 ## Agent CLI: one-way Prompt injection
@@ -31,9 +25,9 @@ The Agent runs a local command on Windows. No ChatGPT MCP connection, Secure MCP
 
 ### Start the local server
 
-1. Start the Guest environment using **Start (View Only)**.
-2. Calibrate the composer once using **Start (Interactive)** and then **Configure Prompt Target**.
-3. Select **Start Local Injector Server**.
+1. If this is the first run, choose **Configure → First-time setup / Repair + calibration**. This installs the Debian packages, starts the Guest in Interactive mode, and saves the ChatGPT composer coordinate.
+2. Choose **Start**. It starts the Guest in View Only mode and then starts the Local Injector Server.
+3. For future sessions, choose **Start** only.
 
 The server runs in the background and listens only on IPv4 loopback:
 
@@ -124,22 +118,23 @@ The target coordinate is machine-specific and is stored outside the repository a
 
 To configure it:
 
-1. Start the Guest using **Start (Interactive)**.
-2. Choose **Configure Prompt Target**.
+1. Choose **Configure → First-time setup / Repair + calibration**, or **Configure → Recalibrate composer only**.
+2. The launcher starts the Guest in Interactive mode and opens TigerVNC Viewer.
 3. Switch to TigerVNC Viewer.
 4. Move the pointer to the center of the ChatGPT message composer and click once.
 5. Switch back to the console without moving the pointer.
 6. Press Enter to save the Guest X11 coordinates.
-7. Return to the menu and start **Start (View Only)** to restore read-only VNC access.
+7. Return to the main menu and choose **Start**. It switches the Guest to View Only mode and starts the Local Injector Server.
 
 The configuration is fixed to the managed Xvfb display at 1366x768. The Agent cannot choose arbitrary click coordinates. xdotool can still send input to the Guest X display while the VNC viewer is view-only.
+
+After calibration, return to the main menu and choose **Start**. It switches the Guest back to View Only mode and starts the Local Injector Server.
 
 ## Security and behavior boundaries
 
 - The local server binds only to 127.0.0.1; it does not listen on LAN interfaces.
 - A random token is required for local CLI requests. The token is stored under LocalAppData and is not committed.
 - Prompt text is held in memory and streamed through stdin. It is not written to a file or log.
-- The Guest X11 clipboard retains the last injected Prompt until another Guest application replaces the clipboard selection.
 - The Guest X11 clipboard retains the last injected Prompt until another Guest application replaces the clipboard selection.
 - The Windows clipboard is not used.
 - Only the Guest X11 clipboard is used.
@@ -164,7 +159,7 @@ First-time setup:
 
 1. Clone this repository.
 2. Run VMGPTChatInjector.cmd.
-3. Choose Setup / Repair environment.
+3. Choose **Configure → First-time setup / Repair + calibration**.
 
 Setup installs:
 
@@ -203,7 +198,7 @@ Confirm that port 17841 is not already occupied.
 
 ### Prompt target is not configured
 
-Run the Guest in Interactive VNC mode and choose Configure Prompt Target.
+Choose **Configure → Recalibrate composer only**. The launcher starts the Guest in Interactive mode before capturing the new coordinate.
 
 ### Guest input reports Firefox is not running
 
