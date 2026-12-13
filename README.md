@@ -25,9 +25,9 @@ The Agent runs a local command on Windows. No ChatGPT MCP connection, Secure MCP
 
 ### Start the local server
 
-1. If this is the first run, choose **Configure → First-time setup / Repair + calibration**. This installs the Debian packages, starts the Guest in Interactive mode, and saves the ChatGPT composer coordinate.
-2. Choose **Start**. It starts the Guest in View Only mode and then starts the Local Injector Server.
-3. For future sessions, choose **Start** only.
+1. On first use, run the CLI setup and calibration commands shown below.
+2. Run **vmgpt.cmd start**. It starts the Guest in View Only mode and then starts the Local Injector Server.
+3. For future sessions, run **vmgpt.cmd start** only.
 
 The server runs in the background and listens only on IPv4 loopback:
 
@@ -40,6 +40,24 @@ The server runs in the background and listens only on IPv4 loopback:
 The local server can also be controlled from a terminal:
 
 ~~~powershell
+# First-time setup / repair (may request the Debian sudo password)
+.\vmgpt.cmd configure setup
+
+# Begin calibration: starts the Guest in Interactive mode and opens TigerVNC
+.\vmgpt.cmd configure calibrate --begin
+
+# Manually move the Guest pointer to the center of the ChatGPT composer,
+# click once, then return to this terminal without moving the Guest pointer.
+.\vmgpt.cmd configure calibrate --capture
+
+# Check the saved composer target
+.\vmgpt.cmd configure status
+
+# Start or stop the Guest and Local Injector Server together
+.\vmgpt.cmd start
+.\vmgpt.cmd stop
+
+# Server-only controls and status
 .\vmgpt.cmd server start
 .\vmgpt.cmd status
 .\vmgpt.cmd server stop
@@ -86,8 +104,14 @@ The exact byte count depends on the Prompt.
 
 | Command | Purpose |
 |---|---|
-| vmgpt.cmd server start | Start the hidden local server |
-| vmgpt.cmd server stop | Gracefully stop the server |
+| vmgpt.cmd configure setup | Install or repair Debian Guest packages |
+| vmgpt.cmd configure calibrate --begin | Stop the Injector Server, start Interactive Guest, and open TigerVNC for manual pointer positioning |
+| vmgpt.cmd configure calibrate --capture | Capture the current Guest pointer coordinate and save the composer target |
+| vmgpt.cmd configure status | Validate and report the local composer target |
+| vmgpt.cmd start | Start Guest in View Only mode and start the Local Injector Server |
+| vmgpt.cmd stop | Stop the Local Injector Server and Guest |
+| vmgpt.cmd server start | Start only the hidden local server |
+| vmgpt.cmd server stop | Gracefully stop only the local server |
 | vmgpt.cmd status | Return server and target configuration status |
 | vmgpt.cmd inject --stdin | Read one UTF-8 Prompt from stdin and paste it into the Guest composer |
 | vmgpt.cmd help | Show CLI usage |
@@ -116,19 +140,21 @@ The target coordinate is machine-specific and is stored outside the repository a
 %LOCALAPPDATA%\VMGPTChatInjector\input-target.json
 ~~~
 
-To configure it:
+To configure it through the CLI:
 
-1. Choose **Configure → First-time setup / Repair + calibration**, or **Configure → Recalibrate composer only**.
-2. The launcher starts the Guest in Interactive mode and opens TigerVNC Viewer.
-3. Switch to TigerVNC Viewer.
-4. Move the pointer to the center of the ChatGPT message composer and click once.
-5. Switch back to the console without moving the pointer.
-6. Press Enter to save the Guest X11 coordinates.
-7. Return to the main menu and choose **Start**. It switches the Guest to View Only mode and starts the Local Injector Server.
+1. Run **vmgpt.cmd configure calibrate --begin**. This stops the Local Injector Server, starts the Guest in Interactive mode, and opens TigerVNC Viewer.
+2. Switch to TigerVNC Viewer.
+3. Move the pointer to the center of the ChatGPT message composer and click once.
+4. Return to the Codex terminal without moving the Guest pointer.
+5. Run **vmgpt.cmd configure calibrate --capture**. It reads the current Guest pointer coordinate and saves it.
+6. Run **vmgpt.cmd configure status** to validate the saved configuration.
+7. Run **vmgpt.cmd start** to switch the Guest to View Only mode and start the Local Injector Server.
+
+The begin and capture commands are deliberately separate. An Agent can run both commands, but the user must perform the pointer positioning between them. No DOM, Accessibility Tree, OCR, or screenshot analysis is used.
 
 The configuration is fixed to the managed Xvfb display at 1366x768. The Agent cannot choose arbitrary click coordinates. xdotool can still send input to the Guest X display while the VNC viewer is view-only.
 
-After calibration, return to the main menu and choose **Start**. It switches the Guest back to View Only mode and starts the Local Injector Server.
+The interactive menu's Configure action uses the same CLI commands. It pauses for the manual pointer positioning step, then runs the capture command.
 
 ## Security and behavior boundaries
 

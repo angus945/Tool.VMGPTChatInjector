@@ -128,77 +128,14 @@ function Invoke-RepoScript {
     return $false
 }
 
-function Test-InputTargetConfigured {
-    if (-not (Test-Path -LiteralPath $inputTargetPath -PathType Leaf)) {
-        return $false
-    }
-
-    try {
-        $config = [System.IO.File]::ReadAllText($inputTargetPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-        if ($null -eq $config -or $config.schemaVersion -ne 1 -or $config.configured -ne $true) {
-            return $false
-        }
-        if ([string]$config.distribution -ne $Distro -or [string]$config.display -ne ":99") {
-            return $false
-        }
-        if ([int]$config.resolution.width -ne 1366 -or [int]$config.resolution.height -ne 768) {
-            return $false
-        }
-
-        $xText = [string]$config.composer.x
-        $yText = [string]$config.composer.y
-        if ($xText -notmatch '^[0-9]+$' -or $yText -notmatch '^[0-9]+$') {
-            return $false
-        }
-
-        $x = [int]$xText
-        $y = [int]$yText
-        return ($x -ge 0 -and $x -lt 1366 -and $y -ge 0 -and $y -lt 768)
-    }
-    catch {
-        return $false
-    }
-}
-
 function Invoke-Start {
-    if (-not (Test-InputTargetConfigured)) {
-        Write-Host "[BLOCKED] Prompt target is not configured." -ForegroundColor Yellow
-        Write-Host "Choose Configure first. It installs/repairs the Guest and calibrates the ChatGPT composer."
-        return $false
-    }
-
-    Write-Host "[VMGPTChatInjector] Starting the Guest in View Only mode."
-    if (-not (Invoke-LauncherAction -Action "Start")) {
-        Write-Host "[ERROR] Local Injector Server was not started because the Guest did not become ready." -ForegroundColor Red
-        return $false
-    }
-
-    Write-Host "[VMGPTChatInjector] Starting the Local Injector Server."
-    if (-not (Invoke-RepoScript -ScriptName "Cli.ps1" -Arguments @("server", "start"))) {
-        Write-Host "[ERROR] Guest is running, but the Local Injector Server did not start." -ForegroundColor Red
-        return $false
-    }
-
-    Write-Host ""
-    Write-Host "[OK] Guest and Local Injector Server are ready." -ForegroundColor Green
-    return $true
+    Write-Host "[VMGPTChatInjector] Starting Guest and Local Injector Server through the CLI."
+    return (Invoke-RepoScript -ScriptName "Cli.ps1" -Arguments @("start"))
 }
 
 function Invoke-Stop {
-    Write-Host "[VMGPTChatInjector] Stopping the Local Injector Server."
-    $serverStopped = Invoke-RepoScript -ScriptName "Cli.ps1" -Arguments @("server", "stop")
-
-    Write-Host "[VMGPTChatInjector] Stopping the Guest."
-    $guestStopped = Invoke-LauncherAction -Action "Stop"
-
-    if ($serverStopped -and $guestStopped) {
-        Write-Host ""
-        Write-Host "[OK] Local Injector Server and Guest stopped." -ForegroundColor Green
-        return $true
-    }
-
-    Write-Host "[ERROR] One or more components did not stop cleanly. Run Diagnostics for details." -ForegroundColor Red
-    return $false
+    Write-Host "[VMGPTChatInjector] Stopping Guest and Local Injector Server through the CLI."
+    return (Invoke-RepoScript -ScriptName "Cli.ps1" -Arguments @("stop"))
 }
 
 function Invoke-Configure {
@@ -223,30 +160,35 @@ function Invoke-Configure {
 
     if ($choice -eq "1") {
         Write-Host ""
-        Write-Host "[VMGPTChatInjector] Installing or repairing Guest dependencies."
-        if (-not (Invoke-LauncherAction -Action "Setup")) {
+        Write-Host "[VMGPTChatInjector] Installing or repairing Guest dependencies through the CLI."
+        if (-not (Invoke-RepoScript -ScriptName "Cli.ps1" -Arguments @("configure", "setup"))) {
             Write-Host "[ERROR] Setup / Repair failed. Calibration was not started." -ForegroundColor Red
             return $false
         }
     }
 
     Write-Host ""
-    Write-Host "[VMGPTChatInjector] Starting the Guest in Interactive mode for calibration."
-    if (-not (Invoke-LauncherAction -Action "Start" -Interactive)) {
-        Write-Host "[ERROR] Interactive Guest startup failed. Calibration was not started." -ForegroundColor Red
+    Write-Host "[VMGPTChatInjector] Starting the two-stage calibration through the CLI."
+    if (-not (Invoke-RepoScript -ScriptName "Cli.ps1" -Arguments @("configure", "calibrate", "--begin"))) {
+        Write-Host "[ERROR] Calibration could not begin." -ForegroundColor Red
         return $false
     }
 
     Write-Host ""
-    Write-Host "[VMGPTChatInjector] Calibrating the ChatGPT composer."
-    if (-not (Invoke-RepoScript -ScriptName "Configure-InputTarget.ps1" -Arguments @("-Distro", $Distro))) {
-        Write-Host "[ERROR] Calibration did not complete. The Guest remains in Interactive mode so you can retry." -ForegroundColor Red
+    Write-Host "Move the Guest pointer to the center of the ChatGPT composer in TigerVNC."
+    Write-Host "Click once, then return here without moving the Guest pointer."
+    [Console]::CursorVisible = $true
+    [void](Read-Host "Press Enter to capture the current Guest pointer position")
+    [Console]::CursorVisible = $false
+
+    if (-not (Invoke-RepoScript -ScriptName "Cli.ps1" -Arguments @("configure", "calibrate", "--capture"))) {
+        Write-Host "[ERROR] Calibration capture failed. The Guest remains in Interactive mode so you can retry." -ForegroundColor Red
         return $false
     }
 
     Write-Host ""
     Write-Host "[OK] Configuration saved." -ForegroundColor Green
-    Write-Host "Choose Start from the main menu to switch VNC back to View Only and start the Local Injector Server."
+    Write-Host "Choose Start from the main menu to switch the Guest to View Only and start the Injector Server."
     return $true
 }
 

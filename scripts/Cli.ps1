@@ -1,3 +1,8 @@
+[CmdletBinding()]
+param(
+    [string]$Distro = "Debian"
+)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
@@ -5,8 +10,10 @@ $Port = 17841
 $Utf8 = [System.Text.UTF8Encoding]::new($false)
 $LocalRoot = Join-Path $env:LOCALAPPDATA "VMGPTChatInjector"
 $TokenPath = Join-Path $LocalRoot "server.token"
-$RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $ServerScript = Join-Path $PSScriptRoot "Server.ps1"
+$LauncherScript = Join-Path $PSScriptRoot "Launcher.ps1"
+$ConfigureScript = Join-Path $PSScriptRoot "Configure-InputTarget.ps1"
+$PowerShellExe = Join-Path $PSHOME "powershell.exe"
 
 function Write-JsonLine {
     param([object]$Value)
@@ -23,20 +30,6 @@ function Get-Token {
         throw "Local server token file is invalid. Remove %LOCALAPPDATA%\VMGPTChatInjector\server.token and restart the local server."
     }
     return $token
-}
-
-function Test-ServerPort {
-    if (-not (Test-Path -LiteralPath $TokenPath -PathType Leaf)) {
-        return $false
-    }
-
-    try {
-        $response = Invoke-ServerRequest -Request ([ordered]@{ command = "status" })
-        return ($response.ok -eq $true -and $response.server -eq "running")
-    }
-    catch {
-        return $false
-    }
 }
 
 function Invoke-ServerRequest {
@@ -69,29 +62,44 @@ function Invoke-ServerRequest {
     }
 }
 
+function Test-ServerPort {
+    if (-not (Test-Path -LiteralPath $TokenPath -PathType Leaf)) {
+        return $false
+    }
+
+    try {
+        $response = Invoke-ServerRequest -Request ([ordered]@{ command = "status" })
+        return ($response.ok -eq $true -and $response.server -eq "running")
+    }
+    catch {
+        return $false
+    }
+}
+
 function Start-LocalServer {
+    param([switch]$Quiet)
+
     [void][System.IO.Directory]::CreateDirectory($LocalRoot)
 
     if (Test-ServerPort) {
         $existing = Invoke-ServerRequest -Request ([ordered]@{ command = "status" })
-        Write-JsonLine $existing
-        return
+        if (-not $Quiet) { Write-JsonLine $existing }
+        return $true
     }
 
     if (-not (Test-Path -LiteralPath $ServerScript -PathType Leaf)) {
         throw "Server script is missing: $ServerScript"
     }
 
-    $powershellExe = Join-Path $PSHOME "powershell.exe"
     $arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $ServerScript + '" -Mode Run'
-    $process = Start-Process -FilePath $powershellExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    $process = Start-Process -FilePath $PowerShellExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
 
     for ($attempt = 0; $attempt -lt 40; $attempt++) {
         Start-Sleep -Milliseconds 250
         if (Test-ServerPort) {
             $status = Invoke-ServerRequest -Request ([ordered]@{ command = "status" })
-            Write-JsonLine $status
-            return
+            if (-not $Quiet) { Write-JsonLine $status }
+            return $true
         }
         if ($process.HasExited) { break }
     }
@@ -105,6 +113,8 @@ function Start-LocalServer {
 }
 
 function Stop-LocalServer {
+    param([switch]$Quiet)
+
     if (-not (Test-ServerPort)) {
         $stalePidPath = Join-Path $LocalRoot "server.pid"
         if (Test-Path -LiteralPath $stalePidPath -PathType Leaf) {
@@ -119,18 +129,20 @@ function Stop-LocalServer {
             }
         }
 
-        Write-JsonLine ([ordered]@{ ok = $true; server = "stopped"; status = "already_stopped" })
-        return
+        if (-not $Quiet) {
+            Write-JsonLine ([ordered]@{ ok = $true; server = "stopped"; status = "already_stopped" })
+        }
+        return $true
     }
 
     $response = Invoke-ServerRequest -Request ([ordered]@{ command = "shutdown" })
-    Write-JsonLine $response
+    if (-not $Quiet) { Write-JsonLine $response }
 
     $pidPath = Join-Path $LocalRoot "server.pid"
     for ($attempt = 0; $attempt -lt 40; $attempt++) {
         Start-Sleep -Milliseconds 250
         if (-not (Test-Path -LiteralPath $pidPath -PathType Leaf)) {
-            return
+            return $true
         }
     }
 
@@ -165,17 +177,311 @@ function Read-StandardInputText {
     }
 }
 
+function Invoke-ChildPowerShell {
+    param(
+        [string]$ScriptPath,
+        [string[]]$Arguments
+    )
+
+    if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
+        throw "Required script is missing: $ScriptPath"
+    }
+
+    $childArguments = @(
+        "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+        "-File", $ScriptPath
+    ) + $Arguments
+
+    & $PowerShellExe @childArguments | Out-Host
+    return [int]$LASTEXITCODE
+}
+
+function Invoke-LauncherAction {
+    param(
+        [ValidateSet("Setup", "Start", "Stop", "Status", "Diagnostics")]
+        [string]$Action,
+        [switch]$Interactive
+    )
+
+    $childArguments = @("-Action", $Action, "-Distro", $Distro)
+    if ($Interactive) { $childArguments += "-Interactive" }
+    return (Invoke-ChildPowerShell -ScriptPath $LauncherScript -Arguments $childArguments)
+}
+
+function Invoke-ConfigureTarget {
+    param([ValidateSet("Begin", "Capture")][string]$Stage)
+
+    return (Invoke-ChildPowerShell -ScriptPath $ConfigureScript -Arguments @(
+        "-Distro", $Distro, "-Stage", $Stage
+    ))
+}
+
+function Invoke-GuestSetup {
+    $guestScriptWindows = Join-Path $PSScriptRoot "install-guest.sh"
+    if (-not (Test-Path -LiteralPath $guestScriptWindows -PathType Leaf)) {
+        throw "Guest setup script is missing: $guestScriptWindows"
+    }
+
+    $wslCommand = Get-Command "wsl.exe" -ErrorAction Stop
+    $forwardPath = ([System.IO.Path]::GetFullPath($guestScriptWindows)).Replace([char]92, [char]47)
+    $pathOutput = @(& $wslCommand.Source -d $Distro -- wslpath -u -a $forwardPath 2>&1)
+    $pathExitCode = $LASTEXITCODE
+    if ($pathExitCode -ne 0) {
+        throw "Unable to resolve Guest setup script path: $($pathOutput -join ' ')"
+    }
+
+    $linuxPath = ($pathOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+    $linuxPath = $linuxPath.Trim()
+    if (-not $linuxPath.StartsWith("/")) {
+        throw "wslpath returned an invalid Guest setup script path: $linuxPath"
+    }
+
+    Write-Host "[VMGPTChatInjector] Running Debian setup. sudo may request your Debian password."
+    & $wslCommand.Source -d $Distro -- bash $linuxPath
+    return [int]$LASTEXITCODE
+}
+
+function Get-InputTargetConfiguration {
+    $configPath = Join-Path $LocalRoot "input-target.json"
+    if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+        throw "Prompt target is not configured. Run configure calibrate --begin, place the Guest pointer over the composer, then run configure calibrate --capture."
+    }
+
+    try {
+        $raw = [System.IO.File]::ReadAllText($configPath, $Utf8)
+        $config = $raw | ConvertFrom-Json
+    }
+    catch {
+        throw "Unable to read Prompt target configuration: $($_.Exception.Message)"
+    }
+
+    if ($null -eq $config -or $config.schemaVersion -ne 1 -or $config.configured -ne $true) {
+        throw "Prompt target configuration is incomplete or unsupported."
+    }
+
+    $distribution = [string]$config.distribution
+    if ([string]::IsNullOrWhiteSpace($distribution) -or $distribution -notmatch '^[A-Za-z0-9._-]{1,64}$') {
+        throw "Prompt target distribution name is invalid."
+    }
+    if ($distribution -ne $Distro -or [string]$config.display -ne ":99") {
+        throw "Prompt target distribution or display does not match this CLI instance."
+    }
+    if ([int]$config.resolution.width -ne 1366 -or [int]$config.resolution.height -ne 768) {
+        throw "Prompt target resolution must match the managed 1366x768 display."
+    }
+    if ($null -eq $config.composer) {
+        throw "Composer target is not configured."
+    }
+
+    $xText = [string]$config.composer.x
+    $yText = [string]$config.composer.y
+    if ($xText -notmatch '^[0-9]+$' -or $yText -notmatch '^[0-9]+$') {
+        throw "Composer X/Y coordinates are not configured."
+    }
+
+    $x = [int]$xText
+    $y = [int]$yText
+    if ($x -lt 0 -or $x -ge 1366 -or $y -lt 0 -or $y -ge 768) {
+        throw "Composer coordinates are outside the managed 1366x768 display."
+    }
+
+    $maxBytes = [int]$config.maxPromptBytes
+    if ($maxBytes -lt 1 -or $maxBytes -gt 262144) {
+        throw "Configured Prompt size limit is invalid."
+    }
+
+    return [pscustomobject]@{
+        Path = $configPath
+        Distribution = $distribution
+        Display = ":99"
+        X = $x
+        Y = $y
+        MaxPromptBytes = $maxBytes
+    }
+}
+
+function Invoke-ConfigureSetup {
+    $exitCode = Invoke-GuestSetup
+    if ($exitCode -ne 0) {
+        Write-JsonLine ([ordered]@{
+            ok = $false
+            status = "setup_failed"
+            exit_code = $exitCode
+        })
+        exit 1
+    }
+
+    Write-JsonLine ([ordered]@{
+        ok = $true
+        status = "setup_complete"
+        distribution = $Distro
+    })
+    exit 0
+}
+
+function Invoke-ConfigureCalibrationBegin {
+    $null = Stop-LocalServer -Quiet
+    $exitCode = Invoke-LauncherAction -Action "Start" -Interactive
+    if ($exitCode -ne 0) {
+        Write-JsonLine ([ordered]@{
+            ok = $false
+            status = "calibration_begin_failed"
+            stage = "guest_start"
+            exit_code = $exitCode
+        })
+        exit 1
+    }
+
+    $exitCode = Invoke-ConfigureTarget -Stage "Begin"
+    if ($exitCode -ne 0) {
+        Write-JsonLine ([ordered]@{
+            ok = $false
+            status = "calibration_begin_failed"
+            stage = "target_check"
+            exit_code = $exitCode
+        })
+        exit 1
+    }
+
+    Write-JsonLine ([ordered]@{
+        ok = $true
+        status = "awaiting_manual_calibration"
+        next_step = "Move the Guest pointer to the center of the ChatGPT composer, click once, return to this terminal without moving the Guest pointer, then run configure calibrate --capture."
+        display = ":99"
+        resolution = "1366x768"
+    })
+    exit 0
+}
+
+function Invoke-ConfigureCalibrationCapture {
+    $exitCode = Invoke-ConfigureTarget -Stage "Capture"
+    if ($exitCode -ne 0) {
+        Write-JsonLine ([ordered]@{
+            ok = $false
+            status = "calibration_capture_failed"
+            exit_code = $exitCode
+        })
+        exit 1
+    }
+
+    $config = Get-InputTargetConfiguration
+    Write-JsonLine ([ordered]@{
+        ok = $true
+        status = "configured"
+        distribution = $config.Distribution
+        display = $config.Display
+        resolution = "1366x768"
+        composer = [ordered]@{ x = $config.X; y = $config.Y }
+        config_path = $config.Path
+    })
+    exit 0
+}
+
+function Invoke-Start {
+    try {
+        $config = Get-InputTargetConfiguration
+    }
+    catch {
+        Write-JsonLine ([ordered]@{
+            ok = $false
+            status = "needs_configuration"
+            error = $_.Exception.Message
+            next_commands = @(
+                "vmgpt.cmd configure setup",
+                "vmgpt.cmd configure calibrate --begin",
+                "vmgpt.cmd configure calibrate --capture"
+            )
+        })
+        exit 1
+    }
+
+    $guestExitCode = Invoke-LauncherAction -Action "Start"
+    if ($guestExitCode -ne 0) {
+        Write-JsonLine ([ordered]@{
+            ok = $false
+            status = "guest_start_failed"
+            exit_code = $guestExitCode
+        })
+        exit 1
+    }
+
+    try {
+        $null = Start-LocalServer -Quiet
+    }
+    catch {
+        Write-JsonLine ([ordered]@{
+            ok = $false
+            status = "server_start_failed"
+            guest = "running"
+            error = $_.Exception.Message
+        })
+        exit 1
+    }
+
+    Write-JsonLine ([ordered]@{
+        ok = $true
+        status = "ready"
+        guest = "running"
+        vnc_mode = "view-only"
+        server = "running"
+        bind = "127.0.0.1"
+        port = $Port
+        composer = [ordered]@{ x = $config.X; y = $config.Y }
+    })
+    exit 0
+}
+
+function Invoke-Stop {
+    $serverStopped = $true
+    $serverError = $null
+    try {
+        $null = Stop-LocalServer -Quiet
+    }
+    catch {
+        $serverStopped = $false
+        $serverError = $_.Exception.Message
+    }
+
+    $guestExitCode = Invoke-LauncherAction -Action "Stop"
+    if ($guestExitCode -ne 0 -or -not $serverStopped) {
+        Write-JsonLine ([ordered]@{
+            ok = $false
+            status = "stop_failed"
+            server_stopped = $serverStopped
+            guest_exit_code = $guestExitCode
+            server_error = $serverError
+        })
+        exit 1
+    }
+
+    Write-JsonLine ([ordered]@{
+        ok = $true
+        status = "stopped"
+        server = "stopped"
+        guest = "stopped"
+    })
+    exit 0
+}
+
 function Show-Help {
     @"
 VMGPTChatInjector CLI
 
+  vmgpt.cmd configure setup
+  vmgpt.cmd configure calibrate --begin
+  vmgpt.cmd configure calibrate --capture
+  vmgpt.cmd configure status
+  vmgpt.cmd start
+  vmgpt.cmd stop
   vmgpt.cmd server start
   vmgpt.cmd server stop
   vmgpt.cmd status
   vmgpt.cmd inject --stdin
 
-Inject reads one UTF-8 prompt from standard input. It never accepts prompt
-text as a command-line argument, never presses Enter, and never reads replies.
+Calibration is split into begin/capture so an Agent can start the Guest,
+wait for the user to position the Guest pointer, then capture coordinates.
+Inject reads UTF-8 Prompt text from stdin, never accepts Prompt text as an
+argument, never presses Enter, and never reads replies.
 "@ | Write-Host
 }
 
@@ -188,19 +494,89 @@ try {
 
     $command = [string]$cliArguments[0]
     switch ($command) {
-        "server" {
-            if ($cliArguments.Count -lt 2) { throw "Usage: vmgpt.cmd server start|stop" }
+        "configure" {
+            if ($cliArguments.Count -lt 2) {
+                throw "Usage: vmgpt.cmd configure setup|calibrate --begin|--capture|status"
+            }
+
             switch ([string]$cliArguments[1]) {
-                "start" { Start-LocalServer; exit 0 }
-                "stop" { Stop-LocalServer; exit 0 }
-                default { throw "Unknown server action: $($cliArguments[1])" }
+                "setup" {
+                    if ($cliArguments.Count -ne 2) { throw "Usage: vmgpt.cmd configure setup" }
+                    Invoke-ConfigureSetup
+                }
+                "calibrate" {
+                    if ($cliArguments.Count -ne 3) {
+                        throw "Usage: vmgpt.cmd configure calibrate --begin|--capture"
+                    }
+                    switch ([string]$cliArguments[2]) {
+                        "--begin" { Invoke-ConfigureCalibrationBegin }
+                        "--capture" { Invoke-ConfigureCalibrationCapture }
+                        default { throw "Unknown calibration stage: $($cliArguments[2])" }
+                    }
+                }
+                "status" {
+                    if ($cliArguments.Count -ne 2) { throw "Usage: vmgpt.cmd configure status" }
+                    try {
+                        $config = Get-InputTargetConfiguration
+                        Write-JsonLine ([ordered]@{
+                            ok = $true
+                            status = "configured"
+                            distribution = $config.Distribution
+                            display = $config.Display
+                            resolution = "1366x768"
+                            composer = [ordered]@{ x = $config.X; y = $config.Y }
+                            config_path = $config.Path
+                        })
+                        exit 0
+                    }
+                    catch {
+                        Write-JsonLine ([ordered]@{
+                            ok = $false
+                            status = "needs_configuration"
+                            error = $_.Exception.Message
+                        })
+                        exit 1
+                    }
+                }
+                default {
+                    throw "Unknown configure action: $($cliArguments[1])"
+                }
+            }
+        }
+        "start" {
+            if ($cliArguments.Count -ne 1) { throw "Usage: vmgpt.cmd start" }
+            Invoke-Start
+        }
+        "stop" {
+            if ($cliArguments.Count -ne 1) { throw "Usage: vmgpt.cmd stop" }
+            Invoke-Stop
+        }
+        "server" {
+            if ($cliArguments.Count -ne 2) { throw "Usage: vmgpt.cmd server start|stop" }
+            switch ([string]$cliArguments[1]) {
+                "start" {
+                    $null = Start-LocalServer
+                    exit 0
+                }
+                "stop" {
+                    $null = Stop-LocalServer
+                    exit 0
+                }
+                default {
+                    throw "Unknown server action: $($cliArguments[1])"
+                }
             }
         }
         "status" {
             if (-not (Test-ServerPort)) {
-                Write-JsonLine ([ordered]@{ ok = $false; server = "stopped"; status = "unavailable" })
+                Write-JsonLine ([ordered]@{
+                    ok = $false
+                    server = "stopped"
+                    status = "unavailable"
+                })
                 exit 1
             }
+
             $response = Invoke-ServerRequest -Request ([ordered]@{ command = "status" })
             Write-JsonLine $response
             if ($response.ok -ne $true) { exit 1 }
