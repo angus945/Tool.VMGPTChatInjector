@@ -98,14 +98,34 @@ vnc_pid="$(find_vnc || true)"
 if [[ -n "$vnc_pid" ]]; then
   command_line="$(tr '\0' ' ' < "/proc/$vnc_pid/cmdline" 2>/dev/null || true)"
   has_viewonly=0
+  has_localhost=0
+  has_password_auth=0
+  has_port=0
   if [[ "$command_line" == *"-viewonly"* ]]; then
     has_viewonly=1
   fi
+  if [[ "$command_line" == *"-localhost"* ]]; then
+    has_localhost=1
+  fi
+  if [[ "$command_line" == *"-rfbauth $VNC_PASSWORD"* ]]; then
+    has_password_auth=1
+  fi
+  if [[ "$command_line" == *"-rfbport 5900"* ]]; then
+    has_port=1
+  fi
 
+  restart_vnc=0
   if [[ "$INTERACTIVE" -eq 1 && "$has_viewonly" -eq 1 ]] || [[ "$INTERACTIVE" -eq 0 && "$has_viewonly" -eq 0 ]]; then
-    echo "[VMGPTChatInjector] Restarting x11vnc to apply the requested access mode."
+    restart_vnc=1
+  fi
+  if [[ "$has_localhost" -ne 1 || "$has_password_auth" -ne 1 || "$has_port" -ne 1 ]]; then
+    restart_vnc=1
+  fi
+
+  if [[ "$restart_vnc" -eq 1 ]]; then
+    echo "[VMGPTChatInjector] Restarting x11vnc to apply the required security settings."
     kill "$vnc_pid" 2>/dev/null || true
-    for _ in $(seq 1 20); do
+    for _ in $(seq 1 30); do
       kill -0 "$vnc_pid" 2>/dev/null || break
       sleep 0.1
     done
@@ -146,8 +166,8 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 
-if [[ "$vnc_ready" -ne 1 ]]; then
-  echo "[ERROR] x11vnc did not listen on port 5900. Log: $VNC_LOG" >&2
+if [[ "$vnc_ready" -ne 1 ]] || ! kill -0 "$vnc_pid" 2>/dev/null; then
+  echo "[ERROR] x11vnc did not remain alive and listen on port 5900. Log: $VNC_LOG" >&2
   tail -40 "$VNC_LOG" 2>/dev/null || true
   exit 1
 fi
