@@ -65,7 +65,7 @@ The launcher:
 5. Waits for localhost port 5900.
 6. Opens TigerVNC Viewer and connects to `127.0.0.1:5900`.
 
-The first start may ask for the VNC password. The Firefox profile preserves the ChatGPT login between restarts.
+TigerVNC Viewer prompts for the VNC password when it connects. The Firefox profile preserves the ChatGPT login between restarts.
 
 ### Interactive VNC mode
 
