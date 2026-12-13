@@ -16,7 +16,8 @@ Run **`VMGPTChatInjector.cmd`** from the root of a Git clone. The menu is keyboa
 | Setup / Repair environment | Install/check Debian packages and create the VNC password if missing |
 | Start (View Only) | Start Xvfb, authenticated localhost-only read-only VNC, Firefox, and TigerVNC Viewer |
 | Start (Interactive) | Same startup, but allow mouse/keyboard input inside the guest display |
-| Status | Show guest process and display status |
+| Status | Show a short guest process and display status |
+| Diagnostics | Show host/WSL details, guest OS, packages, processes, display geometry, VNC listener, font match, and recent logs |
 | Stop | Stop this tool's Firefox, VNC, and Xvfb processes |
 | Exit | Close the menu |
 
@@ -76,15 +77,33 @@ Choose **Start (View Only)** in the menu.
 
 The launcher:
 
-1. Starts or reuses the Debian WSL distribution.
-2. Starts Xvfb at `:99` with a 1366x768x24 display if it is not already running.
-3. Ensures x11vnc is bound to localhost port `5900`, authenticated, and view-only.
-4. Starts Firefox ESR with the persistent profile if it is not already running.
-5. Opens TigerVNC Viewer at `127.0.0.1:5900`.
+1. Resolves the Windows script path to an absolute Linux path using `wslpath -u -a` after normalizing Windows separators to forward slashes.
+2. Starts or reuses the Debian WSL distribution.
+3. Starts Xvfb at `:99` with a 1366x768x24 display if it is not already running.
+4. Ensures x11vnc is bound to localhost port `5900`, authenticated, and view-only.
+5. Starts Firefox ESR with the persistent profile if it is not already running.
+6. Opens TigerVNC Viewer at `127.0.0.1:5900`.
 
 TigerVNC Viewer prompts for the VNC password when it connects. The Firefox profile preserves the ChatGPT login between restarts.
 
 Choose **Start (Interactive)** only when manual mouse/keyboard input inside the guest is required, such as initial login or account recovery. It does not control other Windows applications.
+
+## Diagnostics
+
+Choose **Diagnostics** from the menu to inspect:
+
+- Windows PowerShell and WSL distribution state.
+- Debian release and kernel.
+- Required commands and installed package versions.
+- Xvfb process and display geometry.
+- x11vnc process, access mode, and listening port.
+- Firefox process and persistent profile.
+- Traditional Chinese font resolution.
+- Recent Xvfb, x11vnc, and Firefox logs.
+
+When an action fails, the launcher prints the Windows-side exception, script paths, WSL status, registered distributions, and attempts to run the guest diagnostics script automatically. If path conversion itself fails, host-side details are still printed.
+
+Diagnostic output includes process command lines and recent application logs. Review it before sharing externally.
 
 ## Runtime locations in Debian
 
@@ -114,7 +133,7 @@ This is operational isolation, not a security boundary against a compromised WSL
 
 ### Viewer cannot connect
 
-Choose **Status** in `VMGPTChatInjector.cmd`. Confirm that Xvfb is running and x11vnc is listening on localhost port 5900.
+Choose **Diagnostics** in `VMGPTChatInjector.cmd`. Confirm that Xvfb is running and x11vnc is listening on localhost port 5900.
 
 ### x11vnc exits with a Wayland detection message
 

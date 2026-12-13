@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet("Setup", "Start", "Stop", "Status")]
+    [ValidateSet("Setup", "Start", "Stop", "Status", "Diagnostics")]
     [string]$Action = "Start",
 
     [string]$Distro = "Debian",
@@ -13,9 +13,25 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+$guestScriptWindows = $null
+$guestScriptWslInput = $null
+$guestScriptLinux = $null
+$wslExe = $null
+
 function Write-Info {
     param([string]$Message)
     Write-Host "[VMGPTChatInjector] $Message"
+}
+
+function Write-OutputLines {
+    param(
+        [object[]]$Lines,
+        [string]$Prefix = "  "
+    )
+
+    foreach ($line in $Lines) {
+        Write-Host ($Prefix + [string]$line)
+    }
 }
 
 function Get-ApplicationPath {
@@ -25,17 +41,55 @@ function Get-ApplicationPath {
         return $null
     }
 
-    $pathProperty = $CommandInfo.PSObject.Properties["Path"]
-    if ($null -ne $pathProperty -and -not [string]::IsNullOrWhiteSpace([string]$pathProperty.Value)) {
-        return [string]$pathProperty.Value
-    }
-
-    $definitionProperty = $CommandInfo.PSObject.Properties["Definition"]
-    if ($null -ne $definitionProperty -and -not [string]::IsNullOrWhiteSpace([string]$definitionProperty.Value)) {
-        return [string]$definitionProperty.Value
+    foreach ($propertyName in @("Source", "Path", "Definition")) {
+        $property = $CommandInfo.PSObject.Properties[$propertyName]
+        if ($null -ne $property -and -not [string]::IsNullOrWhiteSpace([string]$property.Value)) {
+            return [string]$property.Value
+        }
     }
 
     return $null
+}
+
+function Resolve-GuestScriptPath {
+    param(
+        [string]$WindowsPath,
+        [string]$Distribution
+    )
+
+    $fullWindowsPath = [System.IO.Path]::GetFullPath($WindowsPath)
+    $forwardSlashPath = $fullWindowsPath.Replace("", "/")
+
+    Write-Info "Windows script path : $fullWindowsPath"
+    Write-Info "WSL conversion input: $forwardSlashPath"
+    Write-Info "Conversion command  : wsl.exe -d $Distribution -- wslpath -u -a <path>"
+
+    $conversionOutput = @(& $wslExe -d $Distribution -- wslpath -u -a $forwardSlashPath 2>&1)
+    $conversionExitCode = $LASTEXITCODE
+
+    if ($conversionExitCode -ne 0) {
+        Write-Host "[DIAGNOSTIC] wslpath output (exit code $conversionExitCode):" -ForegroundColor Yellow
+        Write-OutputLines -Lines $conversionOutput
+        throw "Windows-to-WSL path conversion failed."
+    }
+
+    $linuxPath = (($conversionOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine).Trim()
+    if ([string]::IsNullOrWhiteSpace($linuxPath) -or -not $linuxPath.StartsWith("/")) {
+        Write-Host "[DIAGNOSTIC] Unexpected wslpath result: '$linuxPath'" -ForegroundColor Yellow
+        throw "wslpath did not return an absolute Linux path."
+    }
+
+    Write-Info "Resolved Linux path : $linuxPath"
+
+    $testOutput = @(& $wslExe -d $Distribution -- test -f $linuxPath 2>&1)
+    $testExitCode = $LASTEXITCODE
+    if ($testExitCode -ne 0) {
+        Write-Host "[DIAGNOSTIC] Guest file check output (exit code $testExitCode):" -ForegroundColor Yellow
+        Write-OutputLines -Lines $testOutput
+        throw "The resolved script path does not exist inside Debian: $linuxPath"
+    }
+
+    return $linuxPath
 }
 
 function Test-LocalTcpPort {
@@ -90,6 +144,71 @@ function Find-TigerVncViewer {
     return $null
 }
 
+function Write-HostDiagnostics {
+    param([string]$FailureMessage)
+
+    Write-Host ""
+    Write-Host "========== HOST / WSL DIAGNOSTICS ==========" -ForegroundColor Yellow
+    Write-Host "Failure            : $FailureMessage"
+    Write-Host "Action             : $Action"
+    Write-Host "Distribution       : $Distro"
+    Write-Host "PowerShell         : $($PSVersionTable.PSVersion)"
+    Write-Host "Launcher directory : $PSScriptRoot"
+    if ($null -ne $guestScriptWindows) {
+        Write-Host "Windows script     : $guestScriptWindows"
+    }
+    if ($null -ne $guestScriptWslInput) {
+        Write-Host "WSL path input     : $guestScriptWslInput"
+    }
+    if ($null -ne $guestScriptLinux) {
+        Write-Host "Linux script       : $guestScriptLinux"
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($wslExe)) {
+        Write-Host ""
+        Write-Host "--- wsl.exe --status ---"
+        $statusOutput = @(& $wslExe --status 2>&1)
+        $statusCode = $LASTEXITCODE
+        Write-OutputLines -Lines $statusOutput
+        Write-Host "Exit code: $statusCode"
+
+        Write-Host ""
+        Write-Host "--- wsl.exe --list --verbose ---"
+        $listOutput = @(& $wslExe --list --verbose 2>&1)
+        $listCode = $LASTEXITCODE
+        Write-OutputLines -Lines $listOutput
+        Write-Host "Exit code: $listCode"
+    }
+
+    Write-Host "============================================"
+}
+
+function Invoke-GuestDiagnostics {
+    if ([string]::IsNullOrWhiteSpace($wslExe)) {
+        return
+    }
+
+    $diagnosticScript = Join-Path $PSScriptRoot "diagnostics-guest.sh"
+    if (-not (Test-Path -LiteralPath $diagnosticScript -PathType Leaf)) {
+        Write-Host "[DIAGNOSTIC] Guest diagnostics script is missing: $diagnosticScript" -ForegroundColor Yellow
+        return
+    }
+
+    try {
+        Write-Host ""
+        Write-Host "========== GUEST DIAGNOSTICS ==========" -ForegroundColor Yellow
+        $linuxDiagnosticPath = Resolve-GuestScriptPath -WindowsPath $diagnosticScript -Distribution $Distro
+        $diagnosticOutput = @(& $wslExe -d $Distro -- bash $linuxDiagnosticPath 2>&1)
+        $diagnosticExitCode = $LASTEXITCODE
+        Write-OutputLines -Lines $diagnosticOutput -Prefix ""
+        Write-Host "Guest diagnostics exit code: $diagnosticExitCode"
+        Write-Host "======================================="
+    }
+    catch {
+        Write-Host "[DIAGNOSTIC] Unable to run guest diagnostics: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
 try {
     $wslCommand = Get-Command "wsl.exe" -ErrorAction Stop
     $wslExe = Get-ApplicationPath -CommandInfo $wslCommand
@@ -98,37 +217,36 @@ try {
     }
 
     $scriptNames = @{
-        Setup  = "install-guest.sh"
-        Start  = "start-guest.sh"
-        Stop   = "stop-guest.sh"
-        Status = "status-guest.sh"
+        Setup       = "install-guest.sh"
+        Start       = "start-guest.sh"
+        Stop        = "stop-guest.sh"
+        Status      = "status-guest.sh"
+        Diagnostics = "diagnostics-guest.sh"
     }
 
-    $guestScript = Join-Path $PSScriptRoot $scriptNames[$Action]
-    if (-not (Test-Path -LiteralPath $guestScript -PathType Leaf)) {
-        throw "Guest script not found: $guestScript"
+    $guestScriptWindows = Join-Path $PSScriptRoot $scriptNames[$Action]
+    if (-not (Test-Path -LiteralPath $guestScriptWindows -PathType Leaf)) {
+        throw "Guest script not found on Windows: $guestScriptWindows"
     }
 
-    Write-Info "Resolving script path for WSL distribution '$Distro'."
-    $pathOutput = & $wslExe -d $Distro -- wslpath -a $guestScript 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "Unable to access WSL distribution '$Distro'. Install/register Debian first. Details: $($pathOutput -join ' ')"
-    }
+    $guestScriptWslInput = ([System.IO.Path]::GetFullPath($guestScriptWindows)).Replace("", "/")
+    $guestScriptLinux = Resolve-GuestScriptPath -WindowsPath $guestScriptWindows -Distribution $Distro
 
-    $linuxScript = (($pathOutput | Out-String).Trim())
-    if ([string]::IsNullOrWhiteSpace($linuxScript)) {
-        throw "wslpath returned an empty guest script path."
-    }
-
-    $wslArguments = @("-d", $Distro, "--", "bash", $linuxScript)
+    $wslArguments = @("-d", $Distro, "--", "bash", $guestScriptLinux)
     if ($Action -eq "Start" -and $Interactive) {
         $wslArguments += "--interactive"
     }
 
-    Write-Info "Running guest action '$Action'."
-    & $wslExe @wslArguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "Guest action '$Action' failed with exit code $LASTEXITCODE."
+    Write-Info "Distribution : $Distro"
+    Write-Info "Action       : $Action"
+    Write-Info "Command      : wsl.exe $($wslArguments -join ' ')"
+
+    $guestOutput = @(& $wslExe @wslArguments 2>&1)
+    $guestExitCode = $LASTEXITCODE
+    Write-OutputLines -Lines $guestOutput -Prefix ""
+
+    if ($guestExitCode -ne 0) {
+        throw "Guest action '$Action' failed with exit code $guestExitCode."
     }
 
     if ($Action -eq "Start" -and -not $NoViewer) {
@@ -145,7 +263,7 @@ try {
         }
 
         if (-not $connected) {
-            throw "x11vnc did not become reachable at 127.0.0.1:5900. Run VMGPTChatInjector.cmd and choose Status for diagnostics."
+            throw "x11vnc did not become reachable at 127.0.0.1:5900."
         }
 
         $viewer = Find-TigerVncViewer
@@ -161,6 +279,16 @@ try {
     exit 0
 }
 catch {
-    Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
+    $failureMessage = $_.Exception.Message
+    Write-Host "[ERROR] $failureMessage" -ForegroundColor Red
+    Write-Host "[ERROR] Exception type: $($_.Exception.GetType().FullName)" -ForegroundColor Red
+    Write-Host "[ERROR] Script stack: $($_.ScriptStackTrace)" -ForegroundColor DarkYellow
+
+    Write-HostDiagnostics -FailureMessage $failureMessage
+
+    if ($Action -ne "Diagnostics") {
+        Invoke-GuestDiagnostics
+    }
+
     exit 1
 }

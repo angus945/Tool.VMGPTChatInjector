@@ -16,7 +16,8 @@ $menuItems = @(
     [pscustomobject]@{ Key = "3"; Label = "Start (View Only)" },
     [pscustomobject]@{ Key = "4"; Label = "Start (Interactive)" },
     [pscustomobject]@{ Key = "5"; Label = "Status" },
-    [pscustomobject]@{ Key = "6"; Label = "Stop" },
+    [pscustomobject]@{ Key = "6"; Label = "Diagnostics" },
+    [pscustomobject]@{ Key = "7"; Label = "Stop" },
     [pscustomobject]@{ Key = "0"; Label = "Exit" }
 )
 
@@ -71,7 +72,7 @@ function Wait-ForKey {
 
 function Invoke-LauncherAction {
     param(
-        [ValidateSet("Setup", "Start", "Stop", "Status")]
+        [ValidateSet("Setup", "Start", "Stop", "Status", "Diagnostics")]
         [string]$Action,
 
         [switch]$Interactive
@@ -233,6 +234,10 @@ try {
                         Wait-ForKey
                     }
                     "6" {
+                        Invoke-LauncherAction -Action "Diagnostics"
+                        Wait-ForKey
+                    }
+                    "7" {
                         Invoke-LauncherAction -Action "Stop"
                         Wait-ForKey
                     }
