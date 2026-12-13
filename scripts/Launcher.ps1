@@ -18,6 +18,24 @@ function Write-Info {
     Write-Host "[VMGPTChatInjector] $Message"
 }
 
+function Get-ApplicationPath {
+    param($CommandInfo)
+
+    if ($null -eq $CommandInfo) {
+        return $null
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($CommandInfo.Path)) {
+        return $CommandInfo.Path
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($CommandInfo.Definition)) {
+        return $CommandInfo.Definition
+    }
+
+    return $null
+}
+
 function Test-LocalTcpPort {
     param(
         [string]$HostName,
@@ -47,8 +65,9 @@ function Find-TigerVncViewer {
     $candidates = @()
 
     $command = Get-Command "vncviewer.exe" -ErrorAction SilentlyContinue
-    if ($null -ne $command -and -not [string]::IsNullOrWhiteSpace($command.Source)) {
-        $candidates += $command.Source
+    $commandPath = Get-ApplicationPath -CommandInfo $command
+    if (-not [string]::IsNullOrWhiteSpace($commandPath)) {
+        $candidates += $commandPath
     }
 
     if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
@@ -71,7 +90,10 @@ function Find-TigerVncViewer {
 
 try {
     $wslCommand = Get-Command "wsl.exe" -ErrorAction Stop
-    $wslExe = $wslCommand.Source
+    $wslExe = Get-ApplicationPath -CommandInfo $wslCommand
+    if ([string]::IsNullOrWhiteSpace($wslExe)) {
+        throw "Unable to resolve the path to wsl.exe."
+    }
 
     $scriptNames = @{
         Setup  = "install-guest.sh"
