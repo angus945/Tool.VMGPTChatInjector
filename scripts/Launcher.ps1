@@ -25,12 +25,14 @@ function Get-ApplicationPath {
         return $null
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($CommandInfo.Path)) {
-        return $CommandInfo.Path
+    $pathProperty = $CommandInfo.PSObject.Properties["Path"]
+    if ($null -ne $pathProperty -and -not [string]::IsNullOrWhiteSpace([string]$pathProperty.Value)) {
+        return [string]$pathProperty.Value
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($CommandInfo.Definition)) {
-        return $CommandInfo.Definition
+    $definitionProperty = $CommandInfo.PSObject.Properties["Definition"]
+    if ($null -ne $definitionProperty -and -not [string]::IsNullOrWhiteSpace([string]$definitionProperty.Value)) {
+        return [string]$definitionProperty.Value
     }
 
     return $null
