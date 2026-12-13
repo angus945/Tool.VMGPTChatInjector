@@ -1,7 +1,5 @@
-[CmdletBinding()]
-param(
-    [string]$Distro = "Debian"
-)
+$Distro = "Debian"
+
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
