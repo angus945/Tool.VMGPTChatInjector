@@ -1,10 +1,10 @@
 # Tool.VMGPTChatInjector
 
-Windows-hosted launcher for a dedicated Debian WSL2 Firefox session displayed through Xvfb and TigerVNC.
+Windows-hosted launcher for a dedicated Debian WSL2 Firefox session displayed through Xvfb and TigerVNC. It also provides a one-way local Prompt Injector for Windows agents that can execute a CLI command.
 
-## Single entrypoint
+## Single interactive entrypoint
 
-Run **`VMGPTChatInjector.cmd`** from the root of a Git clone. The menu is keyboard-navigated:
+Run **VMGPTChatInjector.cmd** from the root of a Git clone. The menu is keyboard-navigated:
 
 - **Up / Down**: move the selection.
 - **Enter**: confirm the selected action.
@@ -12,145 +12,201 @@ Run **`VMGPTChatInjector.cmd`** from the root of a Git clone. The menu is keyboa
 
 | Menu option | Action |
 |---|---|
-| Pull latest main | Fast-forward local `main` from `origin/main` |
+| Pull latest main | Fast-forward local main from origin/main |
 | Setup / Repair environment | Install/check Debian packages and create the VNC password if missing |
 | Start (View Only) | Start Xvfb, authenticated localhost-only read-only VNC, Firefox, and TigerVNC Viewer |
 | Start (Interactive) | Same startup, but allow mouse/keyboard input inside the guest display |
-| Status | Show a short guest process and display status |
+| Status | Show guest process and display status |
 | Diagnostics | Show host/WSL details, guest OS, packages, processes, display geometry, VNC listener, font match, and recent logs |
-| Stop | Stop this tool's Firefox, VNC, and Xvfb processes |
+| Stop Guest | Stop this tool's Firefox, VNC, and Xvfb processes |
+| Configure Prompt Target | Calibrate the Guest ChatGPT composer coordinate |
+| Start Local Injector Server | Start the Windows loopback server in the background |
+| Stop Local Injector Server | Gracefully stop the local server |
+| Local Injector Status | Query local server and target configuration status |
 | Exit | Close the menu |
 
-## Pull safety
+## Agent CLI: one-way Prompt injection
 
-The Pull option:
+The Agent runs a local command on Windows. No ChatGPT MCP connection, Secure MCP Tunnel, Node.js, or additional runtime is required. The CLI and server use Windows PowerShell 5.1 and .NET Framework components already present on Windows.
 
-- Requires Git for Windows and a Git clone of this repository.
-- Requires the current local branch to be `main`.
-- Verifies that `origin` points to `angus945/Tool.VMGPTChatInjector`.
-- Refuses to pull when tracked changes or untracked files are present.
-- Runs `git pull --ff-only origin main`; it never creates a merge commit or force-overwrites local work.
-- Reloads the menu from the updated files after a successful pull.
+### Start the local server
 
-If Pull is blocked, inspect and commit or safely move local changes before retrying. Do not use a force pull to bypass the check.
+1. Start the Guest environment using **Start (View Only)**.
+2. Calibrate the composer once using **Start (Interactive)** and then **Configure Prompt Target**.
+3. Select **Start Local Injector Server**.
 
-## Requirements
+The server runs in the background and listens only on IPv4 loopback:
 
-- Windows 11 with WSL2.
-- A WSL distribution registered as `Debian`.
-- Git for Windows (for Pull).
-- TigerVNC Viewer installed on Windows.
-- A Debian user account with `sudo` access.
+- Bind: 127.0.0.1
+- Port: 17841
+- Protocol: one JSON request per TCP connection
+- Authentication: random local token stored under LocalAppData
+- Prompt persistence: none
 
-Install Debian if needed (run in PowerShell):
+The local server can also be controlled from a terminal:
 
-```powershell
-wsl --install --web-download -d Debian
-```
+~~~powershell
+.\vmgpt.cmd server start
+.\vmgpt.cmd status
+.\vmgpt.cmd server stop
+~~~
 
-## First-time setup
+### Agent invocation
 
-1. Clone the repository:
+The Agent should execute the repository's CLI and write the complete UTF-8 Prompt to standard input:
 
-   ```powershell
-   git clone https://github.com/angus945/Tool.VMGPTChatInjector.git
-   cd Tool.VMGPTChatInjector
-   ```
+~~~text
+W:\Tool.VMGPTChatInjector\vmgpt.cmd inject --stdin
+~~~
 
-2. Run `VMGPTChatInjector.cmd`.
-3. Choose **Setup / Repair environment**.
+The Agent must launch this process with redirected stdin and write UTF-8 bytes to that stream. Do not put Prompt text in command-line arguments.
 
-Setup installs:
+For a manual PowerShell test, set the native pipeline encoding before piping Chinese text:
 
-- `firefox-esr`
-- `xvfb`
-- `x11vnc`
-- `xdotool`
-- `xclip`
-- `fonts-noto-cjk`
+~~~powershell
+$OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$prompt = @'
+請分析這個 Unity 架構問題。
+保留中文與多行格式。
+'@
+$prompt | .\vmgpt.cmd inject --stdin
+~~~
 
-If no VNC password file exists, setup prompts once to create `~/.vnc/passwd`. The password remains inside the Debian home directory and is not stored in this repository.
+Expected response:
 
-## Starting the environment
+~~~json
+{
+  "ok": true,
+  "status": "paste_dispatched",
+  "input_bytes": 68,
+  "clipboard_written": true,
+  "paste_key_sent": true,
+  "submitted": false,
+  "visually_verified": false
+}
+~~~
 
-Choose **Start (View Only)** in the menu.
+The exact byte count depends on the Prompt.
 
-The launcher:
+### CLI commands
 
-1. Resolves the Windows script path to an absolute Linux path using `wslpath -u -a` after normalizing Windows separators to forward slashes.
-2. Starts or reuses the Debian WSL distribution.
-3. Starts Xvfb at `:99` with a 1366x768x24 display if it is not already running.
-4. Starts x11vnc with its native `-bg` daemonization so it survives the WSL command session; it binds to localhost port `5900`, uses password authentication, and is view-only by default.
-5. Starts Firefox ESR with the persistent profile if it is not already running.
-6. Resolves the existing Debian `~/.vnc/passwd` file through the WSL filesystem and passes its path to TigerVNC Viewer with `-passwd`, so the VNC password is not prompted on every launch.
-7. Opens TigerVNC Viewer at `127.0.0.1:5900`.
-
-TigerVNC Viewer reuses the existing Debian VNC password file, so it normally connects without another password prompt. If the WSL password file cannot be resolved from Windows, the launcher falls back to the normal interactive password prompt. The Firefox profile preserves the ChatGPT login between restarts.
-
-Choose **Start (Interactive)** only when manual mouse/keyboard input inside the guest is required, such as initial login or account recovery. It does not control other Windows applications.
-
-## Diagnostics
-
-Choose **Diagnostics** from the menu to inspect:
-
-- Windows PowerShell and WSL distribution state.
-- Debian release and kernel.
-- Required commands and installed package versions.
-- Xvfb process and display geometry.
-- x11vnc PID, parent/session/process-group IDs, access mode, readiness flag, and listening port.
-- Firefox process and persistent profile.
-- Traditional Chinese font resolution.
-- Recent Xvfb, x11vnc, and Firefox logs.
-
-When an action fails, the launcher prints the Windows-side exception, script paths, WSL status, registered distributions, and attempts to run the guest diagnostics script automatically. If path conversion itself fails, host-side details are still printed.
-
-Diagnostic output includes process command lines and recent application logs. Review it before sharing externally.
-
-## Runtime locations in Debian
-
-| Item | Location |
+| Command | Purpose |
 |---|---|
-| Firefox profile | `~/.local/share/chatgpt-firefox` |
-| VNC password | `~/.vnc/passwd` |
-| PID files and logs | `~/.cache/vmgptchatinjector/` |
-| X display | `:99` |
-| VNC endpoint | `127.0.0.1:5900` |
+| vmgpt.cmd server start | Start the hidden local server |
+| vmgpt.cmd server stop | Gracefully stop the server |
+| vmgpt.cmd status | Return server and target configuration status |
+| vmgpt.cmd inject --stdin | Read one UTF-8 Prompt from stdin and paste it into the Guest composer |
+| vmgpt.cmd help | Show CLI usage |
 
-Existing profile data is preserved. Do not delete the Firefox profile if you want to retain the ChatGPT login.
+### Input contract
+
+The single input operation:
+
+1. Reads UTF-8 Prompt bytes from CLI stdin.
+2. Sends one JSON request over the authenticated loopback TCP connection.
+3. The server validates the target configuration and the 256 KiB maximum Prompt size.
+4. The server forwards Prompt bytes to the Debian guest process through WSL stdin.
+5. The guest writes those bytes to its X11 clipboard with xclip.
+6. xdotool clicks the locally configured composer coordinate and sends Ctrl+V.
+7. The CLI returns a dispatch acknowledgement.
+
+Requests are handled sequentially by the local server. No parallel paste operations are started.
+
+The acknowledgement confirms only that the clipboard write and paste-key dispatch completed. It does not verify the rendered text in the composer.
+
+## Composer calibration
+
+The target coordinate is machine-specific and is stored outside the repository at:
+
+~~~text
+%LOCALAPPDATA%\VMGPTChatInjector\input-target.json
+~~~
+
+To configure it:
+
+1. Start the Guest using **Start (Interactive)**.
+2. Choose **Configure Prompt Target**.
+3. Switch to TigerVNC Viewer.
+4. Move the pointer to the center of the ChatGPT message composer and click once.
+5. Switch back to the console without moving the pointer.
+6. Press Enter to save the Guest X11 coordinates.
+7. Return to the menu and start **Start (View Only)** to restore read-only VNC access.
+
+The configuration is fixed to the managed Xvfb display at 1366x768. The Agent cannot choose arbitrary click coordinates. xdotool can still send input to the Guest X display while the VNC viewer is view-only.
 
 ## Security and behavior boundaries
 
-- x11vnc binds to localhost only.
-- VNC authentication is enabled.
-- View-only mode is the default.
-- The Xvfb display is separate from the Windows desktop and clipboard.
-- The launcher does not access browser DOM or accessibility APIs.
-- No OCR, response extraction, network interception, or automatic prompt submission is implemented.
-- The VNC password file and browser profile are kept outside the repository.
-- The Viewer reads the existing VNC password file through the WSL UNC filesystem; no plaintext password is passed as a command-line argument or copied into the repository.
-- TigerVNC's VNC password file is obfuscated, not securely encrypted. Anyone who can read the file can recover the password, so keep its Debian permissions restricted and treat access to the Windows account/WSL filesystem as trusted.
+- The local server binds only to 127.0.0.1; it does not listen on LAN interfaces.
+- A random token is required for local CLI requests. The token is stored under LocalAppData and is not committed.
+- Prompt text is held in memory and streamed through stdin. It is not written to a file or log.
+- The Windows clipboard is not used.
+- Only the Guest X11 clipboard is used.
+- The injector clicks only the configured composer coordinate.
+- It sends Ctrl+V but never presses Enter or submits the Prompt.
+- It does not create or switch conversations.
+- It does not access browser DOM, accessibility APIs, screenshots, OCR, network traffic, or ChatGPT responses.
+- Server logs contain lifecycle events and Prompt byte counts, not Prompt content.
 
-This is operational isolation, not a security boundary against a compromised WSL guest. WSL2 retains its normal integration with the Windows host.
+This is operational isolation, not a security boundary against a compromised Windows user account or WSL guest. Any process running as the same Windows user that can read the local token can call the loopback server.
+
+## Existing Guest environment
+
+Requirements:
+
+- Windows 11 with WSL2.
+- A WSL distribution registered as Debian.
+- TigerVNC Viewer installed on Windows.
+- A Debian user account with sudo access.
+
+First-time setup:
+
+1. Clone this repository.
+2. Run VMGPTChatInjector.cmd.
+3. Choose Setup / Repair environment.
+
+Setup installs:
+
+- firefox-esr
+- xvfb
+- x11vnc
+- xdotool
+- xclip
+- fonts-noto-cjk
+
+If no VNC password file exists, setup prompts once to create ~/.vnc/passwd. The password remains inside the Debian home directory and is not stored in this repository.
+
+## Guest runtime locations
+
+| Item | Location |
+|---|---|
+| Firefox profile | ~/.local/share/chatgpt-firefox |
+| VNC password | ~/.vnc/passwd |
+| Guest PID files and logs | ~/.cache/vmgptchatinjector/ |
+| X display | :99 |
+| VNC endpoint | 127.0.0.1:5900 |
+
+Existing Firefox profile data is preserved. Do not delete the profile if you want to retain the ChatGPT login.
 
 ## Troubleshooting
 
-### Viewer cannot connect
+### Server does not start
 
-Choose **Diagnostics** in `VMGPTChatInjector.cmd`. Confirm that Xvfb is running and x11vnc is listening on localhost port 5900.
+Inspect:
 
-### x11vnc exits with a Wayland detection message
+~~~text
+%LOCALAPPDATA%\VMGPTChatInjector\server.log
+~~~
 
-The launcher starts x11vnc with `WAYLAND_DISPLAY` removed from that process environment only. It uses x11vnc's native `-bg` daemonization rather than a shell-backgrounded `nohup` process, and waits for the `-flag` readiness file plus the listener before returning to Windows. This avoids the observed SIGHUP when the WSL command session ends. The `-no6` option keeps this localhost-only endpoint on IPv4, which is the address used by the Windows launcher.
+Confirm that port 17841 is not already occupied.
 
-### Chinese text appears as boxes or mojibake
+### Prompt target is not configured
 
-Choose **Setup / Repair environment**, then in Debian run:
+Run the Guest in Interactive VNC mode and choose Configure Prompt Target.
 
-```bash
-fc-cache -f
-fc-match ':lang=zh-tw'
-```
+### Guest input reports Firefox is not running
 
-### Firefox is already running
+Start the Guest environment first and confirm the dedicated Firefox profile is open.
 
-The launcher reuses the existing process when its command line contains the dedicated profile path. It does not start a second Firefox instance against the same profile.
+### Chinese text is corrupted
+
+For a manual PowerShell pipeline test, set OutputEncoding to UTF-8 without BOM before piping into vmgpt.cmd.

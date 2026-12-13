@@ -17,16 +17,18 @@ $menuItems = @(
     [pscustomobject]@{ Key = "4"; Label = "Start (Interactive)" },
     [pscustomobject]@{ Key = "5"; Label = "Status" },
     [pscustomobject]@{ Key = "6"; Label = "Diagnostics" },
-    [pscustomobject]@{ Key = "7"; Label = "Stop" },
+    [pscustomobject]@{ Key = "7"; Label = "Stop Guest" },
+    [pscustomobject]@{ Key = "8"; Label = "Configure Prompt Target" },
+    [pscustomobject]@{ Key = "9"; Label = "Start Local Injector Server" },
+    [pscustomobject]@{ Key = "10"; Label = "Stop Local Injector Server" },
+    [pscustomobject]@{ Key = "11"; Label = "Local Injector Status" },
     [pscustomobject]@{ Key = "0"; Label = "Exit" }
 )
 
 function Get-ExecutablePath {
     param($CommandInfo)
 
-    if ($null -eq $CommandInfo) {
-        return $null
-    }
+    if ($null -eq $CommandInfo) { return $null }
 
     foreach ($propertyName in @("Source", "Path", "Definition")) {
         $property = $CommandInfo.PSObject.Properties[$propertyName]
@@ -34,7 +36,6 @@ function Get-ExecutablePath {
             return [string]$property.Value
         }
     }
-
     return $null
 }
 
@@ -50,7 +51,6 @@ function Show-Menu {
     for ($index = 0; $index -lt $menuItems.Count; $index++) {
         $item = $menuItems[$index]
         $line = "  {0}. {1}" -f $item.Key, $item.Label
-
         if ($index -eq $SelectedIndex) {
             Write-Host ("> " + $line) -ForegroundColor Black -BackgroundColor Cyan
         }
@@ -74,7 +74,6 @@ function Invoke-LauncherAction {
     param(
         [ValidateSet("Setup", "Start", "Stop", "Status", "Diagnostics")]
         [string]$Action,
-
         [switch]$Interactive
     )
 
@@ -84,17 +83,10 @@ function Invoke-LauncherAction {
     }
 
     $arguments = @(
-        "-NoLogo",
-        "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
-        "-File", $launcherPath,
-        "-Action", $Action,
-        "-Distro", $Distro
+        "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+        "-File", $launcherPath, "-Action", $Action, "-Distro", $Distro
     )
-
-    if ($Interactive) {
-        $arguments += "-Interactive"
-    }
+    if ($Interactive) { $arguments += "-Interactive" }
 
     Write-Host ""
     & $powerShellExe @arguments
@@ -110,12 +102,41 @@ function Invoke-LauncherAction {
     }
 }
 
+function Invoke-RepoScript {
+    param(
+        [string]$ScriptName,
+        [string[]]$Arguments = @()
+    )
+
+    $scriptPath = Join-Path $PSScriptRoot $ScriptName
+    if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
+        Write-Host "[ERROR] Missing script: $scriptPath" -ForegroundColor Red
+        return
+    }
+
+    $processArguments = @(
+        "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+        "-File", $scriptPath
+    ) + $Arguments
+
+    Write-Host ""
+    & $powerShellExe @processArguments
+    $scriptExitCode = $LASTEXITCODE
+
+    if ($scriptExitCode -eq 0) {
+        Write-Host ""
+        Write-Host "[OK] $ScriptName completed." -ForegroundColor Green
+    }
+    else {
+        Write-Host ""
+        Write-Host "[ERROR] $ScriptName failed with exit code $scriptExitCode." -ForegroundColor Red
+    }
+}
+
 function Invoke-Pull {
     try {
         $gitCommand = Get-Command "git.exe" -ErrorAction SilentlyContinue
-        if ($null -eq $gitCommand) {
-            $gitCommand = Get-Command "git" -ErrorAction SilentlyContinue
-        }
+        if ($null -eq $gitCommand) { $gitCommand = Get-Command "git" -ErrorAction SilentlyContinue }
 
         $gitExe = Get-ExecutablePath -CommandInfo $gitCommand
         if ([string]::IsNullOrWhiteSpace($gitExe)) {
@@ -155,9 +176,7 @@ function Invoke-Pull {
         }
 
         $workingTree = @(& $gitExe -C $repoRoot status --porcelain --untracked-files=all)
-        if ($LASTEXITCODE -ne 0) {
-            throw "Unable to inspect the Git working tree."
-        }
+        if ($LASTEXITCODE -ne 0) { throw "Unable to inspect the Git working tree." }
         if ($workingTree.Count -gt 0) {
             Write-Host "[BLOCKED] Local changes detected. Pull was not started." -ForegroundColor Yellow
             $workingTree | ForEach-Object { Write-Host "  $_" }
@@ -188,24 +207,16 @@ $previousCursorVisible = [Console]::CursorVisible
 
 try {
     [Console]::CursorVisible = $false
-
     while ($true) {
         Show-Menu -SelectedIndex $selectedIndex
         $keyInfo = [Console]::ReadKey($true)
 
         switch ($keyInfo.Key) {
-            "UpArrow" {
-                $selectedIndex = ($selectedIndex - 1 + $menuItems.Count) % $menuItems.Count
-            }
-            "DownArrow" {
-                $selectedIndex = ($selectedIndex + 1) % $menuItems.Count
-            }
-            "Escape" {
-                exit 0
-            }
+            "UpArrow" { $selectedIndex = ($selectedIndex - 1 + $menuItems.Count) % $menuItems.Count }
+            "DownArrow" { $selectedIndex = ($selectedIndex + 1) % $menuItems.Count }
+            "Escape" { exit 0 }
             "Enter" {
                 $selectedItem = $menuItems[$selectedIndex]
-
                 switch ($selectedItem.Key) {
                     "1" {
                         $pullSucceeded = Invoke-Pull
@@ -217,33 +228,29 @@ try {
                         }
                         Wait-ForKey
                     }
-                    "2" {
-                        Invoke-LauncherAction -Action "Setup"
+                    "2" { Invoke-LauncherAction -Action "Setup"; Wait-ForKey }
+                    "3" { Invoke-LauncherAction -Action "Start"; Wait-ForKey }
+                    "4" { Invoke-LauncherAction -Action "Start" -Interactive; Wait-ForKey }
+                    "5" { Invoke-LauncherAction -Action "Status"; Wait-ForKey }
+                    "6" { Invoke-LauncherAction -Action "Diagnostics"; Wait-ForKey }
+                    "7" { Invoke-LauncherAction -Action "Stop"; Wait-ForKey }
+                    "8" {
+                        Invoke-RepoScript -ScriptName "Configure-InputTarget.ps1" -Arguments @("-Distro", $Distro)
                         Wait-ForKey
                     }
-                    "3" {
-                        Invoke-LauncherAction -Action "Start"
+                    "9" {
+                        Invoke-RepoScript -ScriptName "Cli.ps1" -Arguments @("server", "start")
                         Wait-ForKey
                     }
-                    "4" {
-                        Invoke-LauncherAction -Action "Start" -Interactive
+                    "10" {
+                        Invoke-RepoScript -ScriptName "Cli.ps1" -Arguments @("server", "stop")
                         Wait-ForKey
                     }
-                    "5" {
-                        Invoke-LauncherAction -Action "Status"
+                    "11" {
+                        Invoke-RepoScript -ScriptName "Cli.ps1" -Arguments @("status")
                         Wait-ForKey
                     }
-                    "6" {
-                        Invoke-LauncherAction -Action "Diagnostics"
-                        Wait-ForKey
-                    }
-                    "7" {
-                        Invoke-LauncherAction -Action "Stop"
-                        Wait-ForKey
-                    }
-                    "0" {
-                        exit 0
-                    }
+                    "0" { exit 0 }
                 }
             }
         }

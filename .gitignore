@@ -4,3 +4,6 @@
 *.prompt
 *.prompt.md
 local/
+
+# Local machine-specific prompt target coordinates
+/config/input-target.json
