@@ -49,8 +49,8 @@ function Save-InputTarget {
         "-d", $Distro, "--", "env", "DISPLAY=:99", "xdotool", "getmouselocation", "--shell"
     )
     $locationText = $locationOutput -join [Environment]::NewLine
-    $xMatch = [regex]::Match($locationText, '(?m)^X=(\d+)$')
-    $yMatch = [regex]::Match($locationText, '(?m)^Y=(\d+)$')
+    $xMatch = [regex]::Match($locationText, '(?m)^X=(\d+)\r?$')
+    $yMatch = [regex]::Match($locationText, '(?m)^Y=(\d+)\r?$')
     if (-not $xMatch.Success -or -not $yMatch.Success) {
         throw "Could not parse Guest pointer coordinates. Output: $locationText"
     }

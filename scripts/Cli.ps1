@@ -190,7 +190,7 @@ function Invoke-ChildPowerShell {
         "-File", $ScriptPath
     ) + $Arguments
 
-    & $PowerShellExe @childArguments
+    & $PowerShellExe @childArguments | Out-Host
     return [int]$LASTEXITCODE
 }
 
@@ -235,7 +235,7 @@ function Invoke-GuestSetup {
     }
 
     Write-Host "[VMGPTChatInjector] Running Debian setup. sudo may request your Debian password."
-    & $wslCommand.Source -d $Distro -- bash $linuxPath
+    & $wslCommand.Source -d $Distro -- bash $linuxPath | Out-Host
     return [int]$LASTEXITCODE
 }
 
