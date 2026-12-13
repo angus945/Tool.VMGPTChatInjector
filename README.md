@@ -82,9 +82,10 @@ The launcher:
 3. Starts Xvfb at `:99` with a 1366x768x24 display if it is not already running.
 4. Starts x11vnc with its native `-bg` daemonization so it survives the WSL command session; it binds to localhost port `5900`, uses password authentication, and is view-only by default.
 5. Starts Firefox ESR with the persistent profile if it is not already running.
-6. Opens TigerVNC Viewer at `127.0.0.1:5900`.
+6. Resolves the existing Debian `~/.vnc/passwd` file through the WSL filesystem and passes its path to TigerVNC Viewer with `-passwd`, so the VNC password is not prompted on every launch.
+7. Opens TigerVNC Viewer at `127.0.0.1:5900`.
 
-TigerVNC Viewer prompts for the VNC password when it connects. The Firefox profile preserves the ChatGPT login between restarts.
+TigerVNC Viewer reuses the existing Debian VNC password file, so it normally connects without another password prompt. If the WSL password file cannot be resolved from Windows, the launcher falls back to the normal interactive password prompt. The Firefox profile preserves the ChatGPT login between restarts.
 
 Choose **Start (Interactive)** only when manual mouse/keyboard input inside the guest is required, such as initial login or account recovery. It does not control other Windows applications.
 
@@ -125,7 +126,9 @@ Existing profile data is preserved. Do not delete the Firefox profile if you wan
 - The Xvfb display is separate from the Windows desktop and clipboard.
 - The launcher does not access browser DOM or accessibility APIs.
 - No OCR, response extraction, network interception, or automatic prompt submission is implemented.
-- The VNC password and browser profile are kept outside the repository.
+- The VNC password file and browser profile are kept outside the repository.
+- The Viewer reads the existing VNC password file through the WSL UNC filesystem; no plaintext password is passed as a command-line argument or copied into the repository.
+- TigerVNC's VNC password file is obfuscated, not securely encrypted. Anyone who can read the file can recover the password, so keep its Debian permissions restricted and treat access to the Windows account/WSL filesystem as trusted.
 
 This is operational isolation, not a security boundary against a compromised WSL guest. WSL2 retains its normal integration with the Windows host.
 

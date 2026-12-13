@@ -117,6 +117,36 @@ function Resolve-GuestScriptPath {
     return $linuxPath
 }
 
+function Resolve-GuestVncPasswordFile {
+    param([string]$Distribution)
+
+    Write-Info "Resolving the existing Debian VNC password file for TigerVNC Viewer."
+
+    $conversion = Invoke-NativeCommand -FilePath $wslExe -Arguments @(
+        "-d", $Distribution, "--", "bash", "-c", 'wslpath -w "$HOME/.vnc/passwd"'
+    )
+
+    if ($conversion.ExitCode -ne 0) {
+        Write-Host "[WARNING] Could not resolve the Debian VNC password file (exit code $($conversion.ExitCode))." -ForegroundColor Yellow
+        Write-OutputLines -Lines $conversion.Output
+        return $null
+    }
+
+    $windowsPath = (($conversion.Output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine).Trim()
+    if ([string]::IsNullOrWhiteSpace($windowsPath)) {
+        Write-Host "[WARNING] wslpath returned an empty VNC password file path." -ForegroundColor Yellow
+        return $null
+    }
+
+    if (-not (Test-Path -LiteralPath $windowsPath -PathType Leaf)) {
+        Write-Host "[WARNING] VNC password file is not accessible from Windows: $windowsPath" -ForegroundColor Yellow
+        return $null
+    }
+
+    Write-Info "Using the existing Debian VNC password file through the WSL filesystem."
+    return $windowsPath
+}
+
 function Test-LocalTcpPort {
     param(
         [string]$HostName,
@@ -295,7 +325,18 @@ try {
         }
         else {
             Write-Info "Opening TigerVNC Viewer at 127.0.0.1:5900."
-            Start-Process -FilePath $viewer -ArgumentList "127.0.0.1:5900"
+            $passwordFile = Resolve-GuestVncPasswordFile -Distribution $Distro
+
+            if ([string]::IsNullOrWhiteSpace($passwordFile)) {
+                Write-Warning "Viewer will ask for the VNC password because the existing password file is not accessible."
+                Start-Process -FilePath $viewer -ArgumentList "127.0.0.1:5900"
+            }
+            else {
+                $quotedPasswordFile = '"' + $passwordFile + '"'
+                $viewerArguments = "-passwd $quotedPasswordFile 127.0.0.1:5900"
+                Write-Info "TigerVNC Viewer will authenticate using the existing password file (password value is not passed on the command line)."
+                Start-Process -FilePath $viewer -ArgumentList $viewerArguments
+            }
         }
     }
 
