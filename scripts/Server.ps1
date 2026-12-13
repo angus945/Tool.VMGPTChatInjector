@@ -8,7 +8,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $Port = 17841
-$Utf8 = New-Object System.Text.UTF8Encoding($false)
+$Utf8 = [System.Text.UTF8Encoding]::new($false)
 $LocalRoot = Join-Path $env:LOCALAPPDATA "VMGPTChatInjector"
 $TokenPath = Join-Path $LocalRoot "server.token"
 $PidPath = Join-Path $LocalRoot "server.pid"
@@ -39,7 +39,7 @@ function Get-ServerToken {
     }
 
     $value = [System.IO.File]::ReadAllText($TokenPath, $Utf8).Trim()
-    if ($value.Length -lt 64) {
+    if ($value -notmatch '^[0-9a-f]{64}$') {
         throw "The local server token file is invalid. Remove it and restart the server."
     }
     return $value
@@ -66,6 +66,61 @@ function Test-Token {
         $difference = $difference -bor ($left[$index] -bxor $right[$index])
     }
     return ($difference -eq 0)
+}
+
+function Read-BoundedUtf8Line {
+    param(
+        [System.Net.Sockets.NetworkStream]$Stream,
+        [int]$MaximumBytes = 2000000
+    )
+
+    $memory = New-Object System.IO.MemoryStream
+    $buffer = New-Object byte[] 8192
+    try {
+        while ($true) {
+            $read = $Stream.Read($buffer, 0, $buffer.Length)
+            if ($read -le 0) {
+                break
+            }
+
+            $newlineIndex = -1
+            for ($index = 0; $index -lt $read; $index++) {
+                if ($buffer[$index] -eq 10) {
+                    $newlineIndex = $index
+                    break
+                }
+            }
+
+            if ($newlineIndex -ge 0) {
+                $writeCount = $newlineIndex
+                if ($writeCount -gt 0 -and $buffer[$writeCount - 1] -eq 13) {
+                    $writeCount--
+                }
+                if (($memory.Length + $writeCount) -gt $MaximumBytes) {
+                    throw "Request exceeds the $MaximumBytes byte protocol limit."
+                }
+                if ($writeCount -gt 0) {
+                    $memory.Write($buffer, 0, $writeCount)
+                }
+
+                $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
+                return $strictUtf8.GetString($memory.ToArray())
+            }
+
+            $memory.Write($buffer, 0, $read)
+            if ($memory.Length -gt $MaximumBytes) {
+                throw "Request exceeds the $MaximumBytes byte protocol limit."
+            }
+        }
+
+        if ($memory.Length -eq 0) {
+            return $null
+        }
+        throw "Client closed the connection before completing the JSON line."
+    }
+    finally {
+        $memory.Dispose()
+    }
 }
 
 function Write-JsonResponse {
@@ -301,13 +356,22 @@ function Invoke-PromptInjection {
 }
 
 function Get-ServerStatus {
-    $configPath = Join-Path $LocalRoot "input-target.json"
+    $targetStatus = "needs_configuration"
+    try {
+        $null = Get-InputTargetConfig
+        $targetStatus = "ready"
+    }
+    catch {
+        $targetStatus = "needs_configuration"
+    }
+
     return [ordered]@{
         ok = $true
         server = "running"
         bind = "127.0.0.1"
         port = $Port
-        input_target_configured = (Test-Path -LiteralPath $configPath -PathType Leaf)
+        input_target_configured = ($targetStatus -eq "ready")
+        input_target_status = $targetStatus
         display = ":99"
         submission_enabled = $false
         response_capture_enabled = $false
@@ -391,7 +455,6 @@ function Handle-Request {
 }
 
 [void][System.IO.Directory]::CreateDirectory($LocalRoot)
-$script:ServerToken = Get-ServerToken
 $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
 $serverMutex = [System.Threading.Mutex]::new($false, "Local\VMGPTChatInjector.Server.17841")
 $ownsServerMutex = $false
@@ -408,6 +471,9 @@ try {
         throw "Another VMGPTChatInjector server instance is already running."
     }
 
+    # Acquire the singleton mutex before creating or reading the token. A
+    # duplicate start must never rotate credentials used by the live server.
+    $script:ServerToken = Get-ServerToken
     $listener.Start(16)
     [System.IO.File]::WriteAllText($PidPath, [string]$PID, $Utf8)
     Write-ServerLog ("Server started; pid={0}; bind=127.0.0.1:{1}." -f $PID, $Port)
@@ -420,25 +486,22 @@ try {
         try {
             $stream = $client.GetStream()
             $stream.ReadTimeout = 15000
-            $reader = New-Object System.IO.StreamReader($stream, $Utf8, $false, 4096, $true)
-            try {
-                $line = $reader.ReadLine()
-            }
-            finally {
-                $reader.Dispose()
-            }
+            $line = Read-BoundedUtf8Line -Stream $stream -MaximumBytes 2000000
 
-            if ([string]::IsNullOrWhiteSpace($line) -or $line.Length -gt 2000000) {
+            if ([string]::IsNullOrWhiteSpace($line)) {
                 Write-JsonResponse -Stream $stream -Response ([ordered]@{
                     ok = $false
                     status = "invalid_request"
-                    error = "Request is empty or exceeds the protocol limit."
+                    error = "Request is empty."
                 })
                 continue
             }
 
             try {
                 $request = $line | ConvertFrom-Json
+                if ($null -eq $request -or $request -isnot [pscustomobject]) {
+                    throw "Request JSON root must be an object."
+                }
                 $handled = Handle-Request -Request $request
             }
             catch {

@@ -2,7 +2,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $Port = 17841
-$Utf8 = New-Object System.Text.UTF8Encoding($false)
+$Utf8 = [System.Text.UTF8Encoding]::new($false)
 $LocalRoot = Join-Path $env:LOCALAPPDATA "VMGPTChatInjector"
 $TokenPath = Join-Path $LocalRoot "server.token"
 $RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
@@ -18,7 +18,11 @@ function Get-Token {
     if (-not (Test-Path -LiteralPath $TokenPath -PathType Leaf)) {
         throw "Local server token is missing. Start the server first."
     }
-    return [System.IO.File]::ReadAllText($TokenPath, $Utf8).Trim()
+    $token = [System.IO.File]::ReadAllText($TokenPath, $Utf8).Trim()
+    if ($token -notmatch '^[0-9a-f]{64}$') {
+        throw "Local server token file is invalid. Remove %LOCALAPPDATA%\VMGPTChatInjector\server.token and restart the local server."
+    }
+    return $token
 }
 
 function Test-ServerPort {

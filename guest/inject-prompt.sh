@@ -26,8 +26,10 @@ read -r screen_width screen_height <<< "$geometry"
 pgrep -af 'firefox-esr.*chatgpt-firefox' >/dev/null 2>&1 || fail "The dedicated Firefox profile is not running. Start the VMGPTChatInjector environment first."
 
 # Prompt bytes are consumed directly from stdin. No prompt file, command-line
-# argument, Windows clipboard, or persistent log is created.
-DISPLAY="$DISPLAY_ID" xclip -selection clipboard -i -loops 1 || fail "Unable to write the Guest X11 clipboard."
+# argument, Windows clipboard, or persistent log is created. xclip remains the
+# clipboard owner until another Guest application replaces the selection, so
+# multi-target paste negotiation is not cut short by a one-request limit.
+DISPLAY="$DISPLAY_ID" xclip -selection clipboard -i || fail "Unable to write the Guest X11 clipboard."
 
 DISPLAY="$DISPLAY_ID" xdotool mousemove --sync "$TARGET_X" "$TARGET_Y" || fail "Unable to move the Guest pointer to the configured composer."
 DISPLAY="$DISPLAY_ID" xdotool click --clearmodifiers 1 || fail "Unable to focus the configured composer."

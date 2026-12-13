@@ -85,7 +85,7 @@ $config = [ordered]@{
 }
 
 $json = ConvertTo-Json -InputObject $config -Depth 6
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 [System.IO.File]::WriteAllText($configPath, $json + [Environment]::NewLine, $utf8NoBom)
 
 Write-Host ""

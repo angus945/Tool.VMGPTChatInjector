@@ -41,7 +41,7 @@ The server runs in the background and listens only on IPv4 loopback:
 - Port: 17841
 - Protocol: one JSON request per TCP connection
 - Authentication: random local token stored under LocalAppData
-- Prompt persistence: none
+- Prompt files/logs: none; the last Prompt remains temporarily in the Guest X11 clipboard until replaced
 
 The local server can also be controlled from a terminal:
 
@@ -64,7 +64,7 @@ The Agent must launch this process with redirected stdin and write UTF-8 bytes t
 For a manual PowerShell test, set the native pipeline encoding before piping Chinese text:
 
 ~~~powershell
-$OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $prompt = @'
 請分析這個 Unity 架構問題。
 保留中文與多行格式。
@@ -139,6 +139,8 @@ The configuration is fixed to the managed Xvfb display at 1366x768. The Agent ca
 - The local server binds only to 127.0.0.1; it does not listen on LAN interfaces.
 - A random token is required for local CLI requests. The token is stored under LocalAppData and is not committed.
 - Prompt text is held in memory and streamed through stdin. It is not written to a file or log.
+- The Guest X11 clipboard retains the last injected Prompt until another Guest application replaces the clipboard selection.
+- The Guest X11 clipboard retains the last injected Prompt until another Guest application replaces the clipboard selection.
 - The Windows clipboard is not used.
 - Only the Guest X11 clipboard is used.
 - The injector clicks only the configured composer coordinate.
