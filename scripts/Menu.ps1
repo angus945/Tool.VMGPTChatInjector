@@ -10,6 +10,16 @@ $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $launcherPath = Join-Path $PSScriptRoot "Launcher.ps1"
 $powerShellExe = Join-Path $PSHOME "powershell.exe"
 
+$menuItems = @(
+    [pscustomobject]@{ Key = "1"; Label = "Pull latest main" },
+    [pscustomobject]@{ Key = "2"; Label = "Setup / Repair environment" },
+    [pscustomobject]@{ Key = "3"; Label = "Start (View Only)" },
+    [pscustomobject]@{ Key = "4"; Label = "Start (Interactive)" },
+    [pscustomobject]@{ Key = "5"; Label = "Status" },
+    [pscustomobject]@{ Key = "6"; Label = "Stop" },
+    [pscustomobject]@{ Key = "0"; Label = "Exit" }
+)
+
 function Get-ExecutablePath {
     param($CommandInfo)
 
@@ -28,25 +38,35 @@ function Get-ExecutablePath {
 }
 
 function Show-Menu {
+    param([int]$SelectedIndex)
+
     Clear-Host
     Write-Host "==============================================="
     Write-Host "             VM GPT Chat Injector"
     Write-Host "==============================================="
     Write-Host ""
-    Write-Host "  1. Pull latest main"
-    Write-Host "  2. Setup / Repair environment"
-    Write-Host "  3. Start (View Only)"
-    Write-Host "  4. Start (Interactive)"
-    Write-Host "  5. Status"
-    Write-Host "  6. Stop"
-    Write-Host ""
-    Write-Host "  0. Exit"
+
+    for ($index = 0; $index -lt $menuItems.Count; $index++) {
+        $item = $menuItems[$index]
+        $line = "  {0}. {1}" -f $item.Key, $item.Label
+
+        if ($index -eq $SelectedIndex) {
+            Write-Host ("> " + $line) -ForegroundColor Black -BackgroundColor Cyan
+        }
+        else {
+            Write-Host ("  " + $line)
+        }
+    }
+
     Write-Host ""
     Write-Host "-----------------------------------------------"
+    Write-Host "  Up/Down: Move    Enter: Confirm    Esc: Exit" -ForegroundColor DarkGray
 }
 
-function Wait-ForMenu {
-    [void](Read-Host "Press Enter to return to menu")
+function Wait-ForKey {
+    Write-Host ""
+    Write-Host "Press any key to return to menu..." -NoNewline
+    [void][Console]::ReadKey($true)
 }
 
 function Invoke-LauncherAction {
@@ -141,7 +161,7 @@ function Invoke-Pull {
             Write-Host "[BLOCKED] Local changes detected. Pull was not started." -ForegroundColor Yellow
             $workingTree | ForEach-Object { Write-Host "  $_" }
             Write-Host "Commit or safely move these changes before pulling."
-            return
+            return $false
         }
 
         Write-Host ""
@@ -153,50 +173,77 @@ function Invoke-Pull {
         }
 
         Write-Host ""
-        Write-Host "[OK] Pull completed. Reloading the menu from the updated repository." -ForegroundColor Green
-        & $powerShellExe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Distro $Distro
-        exit $LASTEXITCODE
+        Write-Host "[OK] Pull completed." -ForegroundColor Green
+        return $true
     }
     catch {
         Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
+        return $false
     }
 }
 
-while ($true) {
-    Show-Menu
-    $choice = (Read-Host "Select").Trim()
+$selectedIndex = 0
+$previousCursorVisible = [Console]::CursorVisible
 
-    switch ($choice) {
-        "1" {
-            Invoke-Pull
-            Wait-ForMenu
-        }
-        "2" {
-            Invoke-LauncherAction -Action "Setup"
-            Wait-ForMenu
-        }
-        "3" {
-            Invoke-LauncherAction -Action "Start"
-            Wait-ForMenu
-        }
-        "4" {
-            Invoke-LauncherAction -Action "Start" -Interactive
-            Wait-ForMenu
-        }
-        "5" {
-            Invoke-LauncherAction -Action "Status"
-            Wait-ForMenu
-        }
-        "6" {
-            Invoke-LauncherAction -Action "Stop"
-            Wait-ForMenu
-        }
-        "0" {
-            exit 0
-        }
-        default {
-            Write-Host "Invalid selection." -ForegroundColor Yellow
-            Wait-ForMenu
+try {
+    [Console]::CursorVisible = $false
+
+    while ($true) {
+        Show-Menu -SelectedIndex $selectedIndex
+        $keyInfo = [Console]::ReadKey($true)
+
+        switch ($keyInfo.Key) {
+            "UpArrow" {
+                $selectedIndex = ($selectedIndex - 1 + $menuItems.Count) % $menuItems.Count
+            }
+            "DownArrow" {
+                $selectedIndex = ($selectedIndex + 1) % $menuItems.Count
+            }
+            "Escape" {
+                exit 0
+            }
+            "Enter" {
+                $selectedItem = $menuItems[$selectedIndex]
+
+                switch ($selectedItem.Key) {
+                    "1" {
+                        $pullSucceeded = Invoke-Pull
+                        if ($pullSucceeded) {
+                            Write-Host "Reloading the updated menu..." -ForegroundColor Green
+                            Start-Sleep -Milliseconds 700
+                            & $powerShellExe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Distro $Distro
+                            exit $LASTEXITCODE
+                        }
+                        Wait-ForKey
+                    }
+                    "2" {
+                        Invoke-LauncherAction -Action "Setup"
+                        Wait-ForKey
+                    }
+                    "3" {
+                        Invoke-LauncherAction -Action "Start"
+                        Wait-ForKey
+                    }
+                    "4" {
+                        Invoke-LauncherAction -Action "Start" -Interactive
+                        Wait-ForKey
+                    }
+                    "5" {
+                        Invoke-LauncherAction -Action "Status"
+                        Wait-ForKey
+                    }
+                    "6" {
+                        Invoke-LauncherAction -Action "Stop"
+                        Wait-ForKey
+                    }
+                    "0" {
+                        exit 0
+                    }
+                }
+            }
         }
     }
+}
+finally {
+    [Console]::CursorVisible = $previousCursorVisible
 }

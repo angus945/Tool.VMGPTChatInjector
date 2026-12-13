@@ -4,7 +4,11 @@ Windows-hosted launcher for a dedicated Debian WSL2 Firefox session displayed th
 
 ## Single entrypoint
 
-Run **`VMGPTChatInjector.cmd`** from the root of a Git clone. It opens one menu for all operations:
+Run **`VMGPTChatInjector.cmd`** from the root of a Git clone. The menu is keyboard-navigated:
+
+- **Up / Down**: move the selection.
+- **Enter**: confirm the selected action.
+- **Esc**: exit the menu.
 
 | Menu option | Action |
 |---|---|
@@ -15,8 +19,6 @@ Run **`VMGPTChatInjector.cmd`** from the root of a Git clone. It opens one menu 
 | Status | Show guest process and display status |
 | Stop | Stop this tool's Firefox, VNC, and Xvfb processes |
 | Exit | Close the menu |
-
-The previous individual Setup/Start/Status/Stop CMD files have been consolidated into this single entrypoint.
 
 ## Pull safety
 
