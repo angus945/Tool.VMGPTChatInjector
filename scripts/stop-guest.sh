@@ -38,6 +38,7 @@ done < <(pgrep -x Xvfb || true)
 rm -f \
   "$CACHE_DIR/xvfb.pid" \
   "$CACHE_DIR/x11vnc.pid" \
+  "$CACHE_DIR/x11vnc.ready" \
   "$CACHE_DIR/firefox.pid"
 
 echo "[VMGPTChatInjector] Stopped. The Debian WSL distribution remains running."

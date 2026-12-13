@@ -52,9 +52,30 @@ if command -v xdotool >/dev/null 2>&1; then
 fi
 
 section "VNC"
-pgrep -af 'x11vnc.*-display :99' || true
+vnc_pid=""
+while read -r candidate_pid; do
+  [[ -r "/proc/$candidate_pid/cmdline" ]] || continue
+  command_line="$(tr '\0' ' ' < "/proc/$candidate_pid/cmdline" 2>/dev/null || true)"
+  if [[ "$command_line" == *"-display :99"* ]]; then
+    vnc_pid="$candidate_pid"
+    break
+  fi
+done < <(pgrep -x x11vnc || true)
+
+if [[ -n "$vnc_pid" ]]; then
+  ps -o pid,ppid,sid,pgid,tty,stat,args -p "$vnc_pid" 2>&1 || true
+  grep -E '^(Name|State|Pid|PPid|NSpid):' "/proc/$vnc_pid/status" 2>&1 || true
+else
+  echo "x11vnc process for display :99: NOT RUNNING"
+fi
 if command -v ss >/dev/null 2>&1; then
   ss -ltnp 2>&1 | grep -E '(:5900|State)' || true
+fi
+if [[ -s "$CACHE_DIR/x11vnc.ready" ]]; then
+  printf 'VNC readiness flag: '
+  cat "$CACHE_DIR/x11vnc.ready"
+else
+  echo "VNC readiness flag: MISSING"
 fi
 if [[ -s "$VNC_PASSWORD" ]]; then
   stat -c 'VNC password file: %A %U:%G %n' "$VNC_PASSWORD" 2>&1 || true

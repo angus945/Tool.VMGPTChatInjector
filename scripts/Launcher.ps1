@@ -197,12 +197,6 @@ function Write-HostDiagnostics {
 
     if (-not [string]::IsNullOrWhiteSpace($wslExe)) {
         Write-Host ""
-        Write-Host "--- wsl.exe --status ---"
-        $statusResult = Invoke-NativeCommand -FilePath $wslExe -Arguments @("--status")
-        Write-OutputLines -Lines $statusResult.Output
-        Write-Host "Exit code: $($statusResult.ExitCode)"
-
-        Write-Host ""
         Write-Host "--- wsl.exe --list --verbose ---"
         $listResult = Invoke-NativeCommand -FilePath $wslExe -Arguments @("--list", "--verbose")
         Write-OutputLines -Lines $listResult.Output

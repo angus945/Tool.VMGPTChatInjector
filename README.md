@@ -80,7 +80,7 @@ The launcher:
 1. Resolves the Windows script path to an absolute Linux path using `wslpath -u -a` after normalizing Windows separators to forward slashes.
 2. Starts or reuses the Debian WSL distribution.
 3. Starts Xvfb at `:99` with a 1366x768x24 display if it is not already running.
-4. Ensures x11vnc is bound to localhost port `5900`, authenticated, and view-only.
+4. Starts x11vnc with its native `-bg` daemonization so it survives the WSL command session; it binds to localhost port `5900`, uses password authentication, and is view-only by default.
 5. Starts Firefox ESR with the persistent profile if it is not already running.
 6. Opens TigerVNC Viewer at `127.0.0.1:5900`.
 
@@ -96,7 +96,7 @@ Choose **Diagnostics** from the menu to inspect:
 - Debian release and kernel.
 - Required commands and installed package versions.
 - Xvfb process and display geometry.
-- x11vnc process, access mode, and listening port.
+- x11vnc PID, parent/session/process-group IDs, access mode, readiness flag, and listening port.
 - Firefox process and persistent profile.
 - Traditional Chinese font resolution.
 - Recent Xvfb, x11vnc, and Firefox logs.
@@ -137,7 +137,7 @@ Choose **Diagnostics** in `VMGPTChatInjector.cmd`. Confirm that Xvfb is running 
 
 ### x11vnc exits with a Wayland detection message
 
-The launcher starts x11vnc with `WAYLAND_DISPLAY` removed from that process environment only. This is required because WSLg may export a Wayland variable even when x11vnc is serving the independent Xvfb display.
+The launcher starts x11vnc with `WAYLAND_DISPLAY` removed from that process environment only. It uses x11vnc's native `-bg` daemonization rather than a shell-backgrounded `nohup` process, and waits for the `-flag` readiness file plus the listener before returning to Windows. This avoids the observed SIGHUP when the WSL command session ends. The `-no6` option keeps this localhost-only endpoint on IPv4, which is the address used by the Windows launcher.
 
 ### Chinese text appears as boxes or mojibake
 
