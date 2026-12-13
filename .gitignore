@@ -1,0 +1,6 @@
+# Local diagnostics and transient prompt files
+*.log
+*.pid
+*.prompt
+*.prompt.md
+local/
