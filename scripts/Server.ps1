@@ -393,8 +393,21 @@ function Handle-Request {
 [void][System.IO.Directory]::CreateDirectory($LocalRoot)
 $script:ServerToken = Get-ServerToken
 $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
+$serverMutex = [System.Threading.Mutex]::new($false, "Local\VMGPTChatInjector.Server.17841")
+$ownsServerMutex = $false
 
 try {
+    try {
+        $ownsServerMutex = $serverMutex.WaitOne(0)
+    }
+    catch [System.Threading.AbandonedMutexException] {
+        $ownsServerMutex = $true
+    }
+
+    if (-not $ownsServerMutex) {
+        throw "Another VMGPTChatInjector server instance is already running."
+    }
+
     $listener.Start(16)
     [System.IO.File]::WriteAllText($PidPath, [string]$PID, $Utf8)
     Write-ServerLog ("Server started; pid={0}; bind=127.0.0.1:{1}." -f $PID, $Port)
@@ -468,5 +481,10 @@ finally {
             Remove-Item -LiteralPath $PidPath -Force
         }
     }
+
+    if ($ownsServerMutex) {
+        try { $serverMutex.ReleaseMutex() } catch {}
+    }
+    $serverMutex.Dispose()
     Write-ServerLog "Server stopped."
 }

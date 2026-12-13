@@ -22,18 +22,16 @@ function Get-Token {
 }
 
 function Test-ServerPort {
-    $client = New-Object System.Net.Sockets.TcpClient
+    if (-not (Test-Path -LiteralPath $TokenPath -PathType Leaf)) {
+        return $false
+    }
+
     try {
-        $result = $client.BeginConnect("127.0.0.1", $Port, $null, $null)
-        if (-not $result.AsyncWaitHandle.WaitOne(300)) { return $false }
-        $client.EndConnect($result)
-        return $true
+        $response = Invoke-ServerRequest -Request ([ordered]@{ command = "status" })
+        return ($response.ok -eq $true -and $response.server -eq "running")
     }
     catch {
         return $false
-    }
-    finally {
-        $client.Close()
     }
 }
 
