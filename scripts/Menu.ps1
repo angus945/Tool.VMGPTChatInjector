@@ -117,7 +117,7 @@ function Invoke-RepoScript {
     ) + $Arguments
 
     Write-Host ""
-    & $powerShellExe @processArguments | Out-Host
+    & $powerShellExe @processArguments
     $scriptExitCode = $LASTEXITCODE
 
     if ($scriptExitCode -eq 0) {

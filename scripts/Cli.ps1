@@ -190,7 +190,7 @@ function Invoke-ChildPowerShell {
         "-File", $ScriptPath
     ) + $Arguments
 
-    & $PowerShellExe @childArguments | Out-Host
+    & $PowerShellExe @childArguments
     return [int]$LASTEXITCODE
 }
 
