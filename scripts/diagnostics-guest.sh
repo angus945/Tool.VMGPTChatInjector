@@ -9,15 +9,6 @@ section() {
   printf '\n========== %s ==========\n' "$1"
 }
 
-run_check() {
-  local label="$1"
-  shift
-  printf '\n--- %s ---\n' "$label"
-  "$@" 2>&1
-  local result=$?
-  printf '[exit: %s]\n' "$result"
-  return 0
-}
 
 section "SYSTEM"
 date -Is 2>&1 || true

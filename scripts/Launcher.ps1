@@ -51,6 +51,28 @@ function Get-ApplicationPath {
     return $null
 }
 
+function Invoke-NativeCommand {
+    param(
+        [string]$FilePath,
+        [string[]]$Arguments
+    )
+
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $output = @(& $FilePath @Arguments 2>&1)
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
+
+    return [pscustomobject]@{
+        Output   = $output
+        ExitCode = $exitCode
+    }
+}
+
 function Resolve-GuestScriptPath {
     param(
         [string]$WindowsPath,
@@ -58,22 +80,23 @@ function Resolve-GuestScriptPath {
     )
 
     $fullWindowsPath = [System.IO.Path]::GetFullPath($WindowsPath)
-    $forwardSlashPath = $fullWindowsPath.Replace("", "/")
+    $forwardSlashPath = $fullWindowsPath.Replace([char]92, [char]47)
 
     Write-Info "Windows script path : $fullWindowsPath"
     Write-Info "WSL conversion input: $forwardSlashPath"
     Write-Info "Conversion command  : wsl.exe -d $Distribution -- wslpath -u -a <path>"
 
-    $conversionOutput = @(& $wslExe -d $Distribution -- wslpath -u -a $forwardSlashPath 2>&1)
-    $conversionExitCode = $LASTEXITCODE
+    $conversion = Invoke-NativeCommand -FilePath $wslExe -Arguments @(
+        "-d", $Distribution, "--", "wslpath", "-u", "-a", $forwardSlashPath
+    )
 
-    if ($conversionExitCode -ne 0) {
-        Write-Host "[DIAGNOSTIC] wslpath output (exit code $conversionExitCode):" -ForegroundColor Yellow
-        Write-OutputLines -Lines $conversionOutput
+    if ($conversion.ExitCode -ne 0) {
+        Write-Host "[DIAGNOSTIC] wslpath output (exit code $($conversion.ExitCode)):" -ForegroundColor Yellow
+        Write-OutputLines -Lines $conversion.Output
         throw "Windows-to-WSL path conversion failed."
     }
 
-    $linuxPath = (($conversionOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine).Trim()
+    $linuxPath = (($conversion.Output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine).Trim()
     if ([string]::IsNullOrWhiteSpace($linuxPath) -or -not $linuxPath.StartsWith("/")) {
         Write-Host "[DIAGNOSTIC] Unexpected wslpath result: '$linuxPath'" -ForegroundColor Yellow
         throw "wslpath did not return an absolute Linux path."
@@ -81,11 +104,13 @@ function Resolve-GuestScriptPath {
 
     Write-Info "Resolved Linux path : $linuxPath"
 
-    $testOutput = @(& $wslExe -d $Distribution -- test -f $linuxPath 2>&1)
-    $testExitCode = $LASTEXITCODE
-    if ($testExitCode -ne 0) {
-        Write-Host "[DIAGNOSTIC] Guest file check output (exit code $testExitCode):" -ForegroundColor Yellow
-        Write-OutputLines -Lines $testOutput
+    $fileCheck = Invoke-NativeCommand -FilePath $wslExe -Arguments @(
+        "-d", $Distribution, "--", "test", "-f", $linuxPath
+    )
+
+    if ($fileCheck.ExitCode -ne 0) {
+        Write-Host "[DIAGNOSTIC] Guest file check output (exit code $($fileCheck.ExitCode)):" -ForegroundColor Yellow
+        Write-OutputLines -Lines $fileCheck.Output
         throw "The resolved script path does not exist inside Debian: $linuxPath"
     }
 
@@ -127,12 +152,12 @@ function Find-TigerVncViewer {
     }
 
     if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
-        $candidates += (Join-Path $env:ProgramFiles "TigerVNC\vncviewer.exe")
+        $candidates += (Join-Path (Join-Path $env:ProgramFiles "TigerVNC") "vncviewer.exe")
     }
 
     $programFilesX86 = [Environment]::GetEnvironmentVariable("ProgramFiles(x86)")
     if (-not [string]::IsNullOrWhiteSpace($programFilesX86)) {
-        $candidates += (Join-Path $programFilesX86 "TigerVNC\vncviewer.exe")
+        $candidates += (Join-Path (Join-Path $programFilesX86 "TigerVNC") "vncviewer.exe")
     }
 
     foreach ($candidate in ($candidates | Select-Object -Unique)) {
@@ -154,8 +179,14 @@ function Write-HostDiagnostics {
     Write-Host "Distribution       : $Distro"
     Write-Host "PowerShell         : $($PSVersionTable.PSVersion)"
     Write-Host "Launcher directory : $PSScriptRoot"
+
     if ($null -ne $guestScriptWindows) {
         Write-Host "Windows script     : $guestScriptWindows"
+        if (Test-Path -LiteralPath $guestScriptWindows -PathType Leaf) {
+            $item = Get-Item -LiteralPath $guestScriptWindows
+            Write-Host "Windows file size  : $($item.Length) bytes"
+            Write-Host "Windows file time  : $($item.LastWriteTime.ToString('o'))"
+        }
     }
     if ($null -ne $guestScriptWslInput) {
         Write-Host "WSL path input     : $guestScriptWslInput"
@@ -167,17 +198,15 @@ function Write-HostDiagnostics {
     if (-not [string]::IsNullOrWhiteSpace($wslExe)) {
         Write-Host ""
         Write-Host "--- wsl.exe --status ---"
-        $statusOutput = @(& $wslExe --status 2>&1)
-        $statusCode = $LASTEXITCODE
-        Write-OutputLines -Lines $statusOutput
-        Write-Host "Exit code: $statusCode"
+        $statusResult = Invoke-NativeCommand -FilePath $wslExe -Arguments @("--status")
+        Write-OutputLines -Lines $statusResult.Output
+        Write-Host "Exit code: $($statusResult.ExitCode)"
 
         Write-Host ""
         Write-Host "--- wsl.exe --list --verbose ---"
-        $listOutput = @(& $wslExe --list --verbose 2>&1)
-        $listCode = $LASTEXITCODE
-        Write-OutputLines -Lines $listOutput
-        Write-Host "Exit code: $listCode"
+        $listResult = Invoke-NativeCommand -FilePath $wslExe -Arguments @("--list", "--verbose")
+        Write-OutputLines -Lines $listResult.Output
+        Write-Host "Exit code: $($listResult.ExitCode)"
     }
 
     Write-Host "============================================"
@@ -198,10 +227,11 @@ function Invoke-GuestDiagnostics {
         Write-Host ""
         Write-Host "========== GUEST DIAGNOSTICS ==========" -ForegroundColor Yellow
         $linuxDiagnosticPath = Resolve-GuestScriptPath -WindowsPath $diagnosticScript -Distribution $Distro
-        $diagnosticOutput = @(& $wslExe -d $Distro -- bash $linuxDiagnosticPath 2>&1)
-        $diagnosticExitCode = $LASTEXITCODE
-        Write-OutputLines -Lines $diagnosticOutput -Prefix ""
-        Write-Host "Guest diagnostics exit code: $diagnosticExitCode"
+        $diagnosticResult = Invoke-NativeCommand -FilePath $wslExe -Arguments @(
+            "-d", $Distro, "--", "bash", $linuxDiagnosticPath
+        )
+        Write-OutputLines -Lines $diagnosticResult.Output -Prefix ""
+        Write-Host "Guest diagnostics exit code: $($diagnosticResult.ExitCode)"
         Write-Host "======================================="
     }
     catch {
@@ -229,7 +259,7 @@ try {
         throw "Guest script not found on Windows: $guestScriptWindows"
     }
 
-    $guestScriptWslInput = ([System.IO.Path]::GetFullPath($guestScriptWindows)).Replace("", "/")
+    $guestScriptWslInput = ([System.IO.Path]::GetFullPath($guestScriptWindows)).Replace([char]92, [char]47)
     $guestScriptLinux = Resolve-GuestScriptPath -WindowsPath $guestScriptWindows -Distribution $Distro
 
     $wslArguments = @("-d", $Distro, "--", "bash", $guestScriptLinux)
@@ -241,12 +271,11 @@ try {
     Write-Info "Action       : $Action"
     Write-Info "Command      : wsl.exe $($wslArguments -join ' ')"
 
-    $guestOutput = @(& $wslExe @wslArguments 2>&1)
-    $guestExitCode = $LASTEXITCODE
-    Write-OutputLines -Lines $guestOutput -Prefix ""
+    $guestResult = Invoke-NativeCommand -FilePath $wslExe -Arguments $wslArguments
+    Write-OutputLines -Lines $guestResult.Output -Prefix ""
 
-    if ($guestExitCode -ne 0) {
-        throw "Guest action '$Action' failed with exit code $guestExitCode."
+    if ($guestResult.ExitCode -ne 0) {
+        throw "Guest action '$Action' failed with exit code $($guestResult.ExitCode)."
     }
 
     if ($Action -eq "Start" -and -not $NoViewer) {
